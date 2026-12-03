@@ -1,4 +1,4 @@
-name: Build CC18 1.0 eight modules and one native enable switch
+name: Build CC18 1.0 GlassPlatter
 on:
   workflow_dispatch:
 permissions:
@@ -21,18 +21,19 @@ jobs:
           python3 tools/test_native_install.py
           python3 tools/test_native_access.py
           python3 tools/test_sileo_icon.py
-          python3 tools/test_radius.py
       - name: Check four-action backend and obsolete UI deletion
         run: python3 tools/test_power_root.py
+      - name: Verify glass geometry
+        run: python3 tools/test_glass.py
       - name: Compile and sign companion
         shell: bash
         run: |
           set -euo pipefail
           SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
           mkdir -p build dist
-          SRC=(Tweak.m C18Radius.m C18FiveConfig.m C18FiveModules.m C18FiveEditor.m C18CarrierNames.m C18DataSwitch.m C18NativeLayoutRestore.m C18PowerMenu.m C18GlyphSources.m C18CellularRate.m C18PressDriver.m C18Localization.m C18UptimeFix.m)
+          SRC=(Tweak.m C18GlassHost.m C18GlassView.m C18FiveConfig.m C18FiveModules.m C18FiveEditor.m C18CarrierNames.m C18DataSwitch.m C18NativeLayoutRestore.m C18PowerMenu.m C18GlyphSources.m C18CellularRate.m C18PressDriver.m C18Localization.m C18UptimeFix.m)
           for ARCH in arm64 arm64e; do
-            xcrun --sdk iphoneos clang -fobjc-arc -O2 \
+            xcrun --sdk iphoneos clang -fobjc-arc -fblocks -O2 \
               -Werror=implicit-function-declaration -Werror=objc-method-access \
               -Werror=incompatible-pointer-types -Werror=incompatible-function-pointer-types \
               -isysroot "$SDK" -target "${ARCH}-apple-ios15.0" -dynamiclib -I. \
@@ -80,7 +81,7 @@ jobs:
         run: python3 tools/verify_delivery.py
       - uses: actions/upload-artifact@v4
         with:
-          name: CC18-1.0-eight-modules-enable-only
+          name: CC18-1.0-GlassPlatter-dual
           path: |
             dist/com.ning.controlcenter18_1.0_iphoneos-arm64.deb
             dist/com.ning.controlcenter18_1.0_iphoneos-arm64e.deb

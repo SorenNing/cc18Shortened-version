@@ -31,6 +31,8 @@ def verify():
             folder=prefix+'Library/MobileSubstrate/DynamicLibraries/'
             assert not any(folder+n in data for n in ('C18PowerMenu.dylib','C18PowerMenu.plist','C18PowerMenu.dylib.roothidepatch'))
             companion=data[folder+'C18ConnectivityFive.dylib'][1]
+            for filename in ("GlassPlatter-LICENSE", "GlassPlatter-NOTICE"):
+                assert data[prefix+"usr/share/doc/"+PACKAGE_ID+"/"+filename][1]==(ROOT/filename).read_bytes()
             # DataSwitch still uses UIKit alerts; check only deleted power classes.
             assert b'C18PowerRequest' not in companion and b'C18PowerPresenterHook' not in companion
             assert b'C18PowerSafe' not in companion and b'.C18SafeMode' not in companion
@@ -54,12 +56,10 @@ def verify():
                     cpu,sub,offset,size,align=struct.unpack_from('>5I',content,8+i*20)
                     assert cpu==0x100000c and sub in (0,0x80000002) and offset+size<=len(content)
                     assert struct.unpack_from('<3I',content,offset)==(0xfeedfacf,cpu,sub)
-                    if name.endswith('C18FourSettings.dylib'):
-                        for token in (b'RadiusConnectivity',b'RadiusPlayer',b'RadiusSliders',b'RadiusOther',b'readRadius:',b'setRadius:specifier:'):
-                            assert token in content[offset:offset+size], ('missing slider',hex(sub),token)
-                    if name.endswith('C18ConnectivityFive.dylib'):
-                        for token in (b'C18RadiusLayerSnapshot',b'com.ning.controlcenter18.radius/changed',b'RadiusConnectivity',b'RadiusOther'):
-                            assert token in content[offset:offset+size], ('missing radius runtime',hex(sub),token)
+                    if name==folder+"C18ConnectivityFive.dylib":
+                        part=content[offset:offset+size]
+                        for token in (b"C18GlassView", b"C18GlassRefreshModules", b"ControlCenterModuleBackground"):
+                            assert token in part, (name, sub, token)
                     subtypes.append(sub)
                 assert set(subtypes)=={0,0x80000002}, name
                 out=Path(temporary)/f'{arch}-{index}.dylib';out.write_bytes(content)

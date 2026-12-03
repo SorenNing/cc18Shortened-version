@@ -1,0 +1,593 @@
+#import "C18GlassView.h"
+#import "C18GlassMath.h"
+#import <QuartzCore/QuartzCore.h>
+#import <dispatch/dispatch.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdlib.h>
+
+/* Adapted visually from ning682/GlassPlatter, GlassPlatterView.swift.
+ * CPU-only edge/shadow rasters; UIKit renders a plain Light blur.
+ * Every static helper is defined before its first use. */
+static const CGFloat C18BodyInset = 2.0 / 3.0;
+static const CGFloat C18EdgeMargin = 2.0;
+static const CGFloat C18ShadowMargin = 17.0; /* ceil(3*2.8 + 8.03) */
+static const size_t C18MaxDimension = 2048;
+static const size_t C18MaxPixels = 1024 * 1024;
+static const NSUInteger C18CacheLimit = 24 * 1024 * 1024;
+static const NSUInteger C18CacheEntries = 6;
+
+typedef struct {
+    CGFloat width, height, radius, scale, shadowScale;
+    size_t edgeWidth, edgeHeight, shadowWidth, shadowHeight;
+    BOOL dark;
+} C18GlassSpec;
+
+@interface C18GlassRequest : NSObject {
+@public
+    atomic_bool cancelled;
+}
+@property(nonatomic) C18GlassSpec spec;
+@property(nonatomic, copy) NSString *key;
+@end
+@implementation C18GlassRequest
+- (instancetype)init {
+    if ((self = [super init])) atomic_init(&cancelled, false);
+    return self;
+}
+@end
+
+@interface C18GlassRaster : NSObject {
+@public
+    CGImageRef shade, glow, shadow;
+}
+@property(nonatomic) NSUInteger cost;
+@end
+@implementation C18GlassRaster
+- (void)dealloc {
+    if (shade) CGImageRelease(shade);
+    if (glow) CGImageRelease(glow);
+    if (shadow) CGImageRelease(shadow);
+}
+@end
+
+static BOOL C18Cancelled(C18GlassRequest *request) {
+    return atomic_load_explicit(&request->cancelled, memory_order_relaxed);
+}
+
+static void C18FreeImageBytes(void *info, const void *bytes, size_t length) {
+    (void)info; (void)length;
+    free((void *)bytes);
+}
+
+/* Ownership of bytes is consumed, on success AND failure. Explicit big-endian
+ * RGBA + premultipliedLast means memory is R,G,B,A on all CPU endiannesses.
+ * Black shade/shadow use RGB=0; white glow uses RGB=A, correctly premultiplied. */
+static CGImageRef C18CreateRGBA(uint8_t *bytes, size_t width, size_t height) {
+    if (!bytes) return NULL;
+    CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, bytes,
+                                      width * height * 4, C18FreeImageBytes);
+    if (!provider) { free(bytes); return NULL; }
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGImageRef image = NULL;
+    if (space) {
+        image = CGImageCreate(width, height, 8, 32, width * 4, space,
+                  kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast,
+                  provider, NULL, false, kCGRenderingIntentDefault);
+        CGColorSpaceRelease(space);
+    }
+    CGDataProviderRelease(provider);
+    return image;
+}
+
+static double C18GlowProfile(double depth, BOOL dark) {
+    static const double darkValues[] = {53,38,25,10,8,7,6,5,4,4,3,3,2,2,2,1,1};
+    static const double lightValues[] = {43,30,17,6,4,3,2,2,1,1};
+    const double *values = dark ? darkValues : lightValues;
+    const size_t count = dark ? 17 : 10;
+    const double p = depth - 0.5;
+    if (p >= (double)(count - 1)) return 0.0;
+    if (p <= 0.0) return values[0];
+    const size_t i = (size_t)p;
+    return values[i] + (values[i + 1] - values[i]) * (p - i);
+}
+
+static BOOL C18RenderEdges(C18GlassRequest *request, C18GlassRaster *raster) {
+    const C18GlassSpec s = request.spec;
+    const size_t count = s.edgeWidth * s.edgeHeight;
+    uint8_t *shade = calloc(count, 4), *glow = calloc(count, 4);
+    if (!shade || !glow) { free(shade); free(glow); return NO; }
+    const double halfW = (s.width - 2 * C18BodyInset) * s.scale / 2;
+    const double halfH = (s.height - 2 * C18BodyInset) * s.scale / 2;
+    const double r = fmax(s.radius - C18BodyInset, 0) * s.scale;
+    const double cx = (C18EdgeMargin + s.width / 2) * s.scale;
+    const double cy = (C18EdgeMargin + s.height / 2) * s.scale;
+    for (size_t y = 0; y < s.edgeHeight; ++y) {
+        if (C18Cancelled(request)) { free(shade); free(glow); return NO; }
+        for (size_t x = 0; x < s.edgeWidth; ++x) {
+            const C18GlassSDF g = C18GlassRoundedRectSDF(x + 0.5 - cx,
+                                       y + 0.5 - cy, halfW, halfH, r);
+            const double d = g.distance, nx = g.normalX, ny = g.normalY;
+            if (d > 3 || d < -150) continue;
+            const double nx2 = nx * nx, ny2 = ny * ny;
+            const double side = nx2 * nx2 * nx2;
+            const double inside = C18GlassRimCoverage(d, nx, ny);
+            const double near = C18GlassRimCoverage(d - 1, nx, ny);
+            const double far = C18GlassRimCoverage(d - 2, nx, ny);
+            double a = (near - inside) * (s.dark ? 0.70 * side : 0.12 + 0.23 * side)
+                     + (far - near) * (s.dark ? 0.34 * side : 0.06 + 0.11 * side);
+            double level = 0;
+            if (inside > 0) {
+                const double depth = fmax(-d, 0);
+                level = C18GlowProfile(depth, s.dark) * pow(ny2, 0.8) * inside;
+                if (ny < 0) {
+                    const double t = (depth - 33) / 18;
+                    a += 0.016 * exp(-t * t) * ny2 * inside;
+                }
+                const double t = depth / 35;
+                a += 0.021 * exp(-t * t) * nx2 * inside;
+            }
+            const size_t i = (y * s.edgeWidth + x) * 4;
+            shade[i + 3] = (uint8_t)(C18GlassClamp(a, 0, 1) * 255);
+            const uint8_t b = (uint8_t)C18GlassClamp(level, 0, 255);
+            glow[i] = glow[i + 1] = glow[i + 2] = glow[i + 3] = b;
+        }
+    }
+    raster->shade = C18CreateRGBA(shade, s.edgeWidth, s.edgeHeight);
+    raster->glow = C18CreateRGBA(glow, s.edgeWidth, s.edgeHeight);
+    return raster->shade && raster->glow;
+}
+
+/* Analytic horizontal Gaussian integral of each rounded-rectangle scanline,
+ * followed by a bounded vertical Gaussian convolution. No height^2 matrices.
+ * Shadow geometry is the OUTER contour, at 2x just like the reference.
+ * sigma=2.8pt, downward offset=8.03pt, peak opacity=0.012. */
+static BOOL C18RenderShadow(C18GlassRequest *request, C18GlassRaster *raster) {
+    const C18GlassSpec s = request.spec;
+    const double scale = s.shadowScale, sigma = 2.8 * scale, offset = 8.03 * scale;
+    const double spread = sigma * sqrt(2.0), left = C18ShadowMargin * scale;
+    const double top = C18ShadowMargin * scale + offset;
+    const double r = s.radius * scale, shapeH = s.height * scale;
+    const size_t rows = (size_t)ceil(shapeH);
+    const size_t width = s.shadowWidth, height = s.shadowHeight;
+    float *horizontal = calloc(rows * width, sizeof(float));
+    uint8_t *bytes = calloc(width * height, 4);
+    if (!horizontal || !bytes) { free(horizontal); free(bytes); return NO; }
+    for (size_t row = 0; row < rows; ++row) {
+        if (C18Cancelled(request)) { free(horizontal); free(bytes); return NO; }
+        const double py = row + 0.5;
+        if (py >= shapeH) continue;
+        const double dy = fmax(fabs(py - shapeH / 2) - (shapeH / 2 - r), 0);
+        const double half = sqrt(fmax(r * r - dy * dy, 0));
+        const double start = left + r - half;
+        const double end = left + s.width * scale - r + half;
+        for (size_t x = 0; x < width; ++x) {
+            const double px = x + 0.5;
+            horizontal[row * width + x] = (float)(0.5 *
+                           (erfc((px - end) / spread) - erfc((px - start) / spread)));
+        }
+    }
+    /* Four-sigma truncation; preserves the original normalization, not an
+     * artificial max-alpha renormalization. Missing tails are <0.0064%. */
+    const int reach = (int)ceil(4 * sigma) + 1;
+    const int topInteger = (int)floor(top);
+    const double fraction = top - topInteger;
+    double weights[65] = {0}; /* 2*24+1 at fixed sigma; explicitly bounded. */
+    if (2 * reach + 1 > 65) { free(horizontal); free(bytes); return NO; }
+    for (int k = -reach; k <= reach; ++k) {
+        const double t = (k - fraction) / sigma;
+        weights[k + reach] = exp(-0.5 * t * t) / (sigma * sqrt(2 * acos(-1.0)));
+    }
+    for (size_t y = 0; y < height; ++y) {
+        if (C18Cancelled(request)) { free(horizontal); free(bytes); return NO; }
+        const int middle = (int)y - topInteger;
+        for (size_t x = 0; x < width; ++x) {
+            double coverage = 0;
+            for (int k = -reach; k <= reach; ++k) {
+                const int row = middle - k;
+                if (row >= 0 && row < (int)rows)
+                    coverage += horizontal[(size_t)row * width + x] * weights[k + reach];
+            }
+            bytes[(y * width + x) * 4 + 3] = (uint8_t)
+                       (C18GlassClamp(coverage * 0.012, 0, 1) * 255 + 0.5);
+        }
+    }
+    free(horizontal);
+    raster->shadow = C18CreateRGBA(bytes, width, height);
+    return raster->shadow != NULL;
+}
+
+static dispatch_queue_t C18RasterQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("cc18.glass.rasters", DISPATCH_QUEUE_SERIAL);
+        dispatch_set_target_queue(queue,
+                    dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
+    });
+    return queue;
+}
+
+/* Only the serial raster queue accesses this strict, cost-accounted LRU.
+ * Live views also own their installed images; 24MiB caps the GLOBAL CACHE,
+ * not the total number of caller-created visible views. */
+static C18GlassRaster *C18CachedRaster(C18GlassRequest *request) {
+    static NSMutableDictionary<NSString *, C18GlassRaster *> *cache;
+    static NSMutableArray<NSString *> *order;
+    static NSUInteger cost;
+    if (!cache) {
+        cache = [NSMutableDictionary dictionary];
+        order = [NSMutableArray array];
+    }
+    if (C18Cancelled(request)) return nil;
+    C18GlassRaster *raster = cache[request.key];
+    if (raster) {
+        [order removeObject:request.key];
+        [order addObject:request.key];
+        return raster;
+    }
+    raster = [C18GlassRaster new];
+    if (!C18RenderEdges(request, raster) || !C18RenderShadow(request, raster) ||
+        C18Cancelled(request)) return nil;
+    const C18GlassSpec s = request.spec;
+    raster.cost = (s.edgeWidth * s.edgeHeight * 2 +
+                   s.shadowWidth * s.shadowHeight) * 4;
+    while (order.count && (order.count >= C18CacheEntries ||
+                           cost + raster.cost > C18CacheLimit)) {
+        NSString *oldest = order.firstObject;
+        cost -= cache[oldest].cost;
+        [cache removeObjectForKey:oldest];
+        [order removeObjectAtIndex:0];
+    }
+    if (raster.cost <= C18CacheLimit) {
+        cache[request.key] = raster;
+        [order addObject:request.key];
+        cost += raster.cost;
+    }
+    return raster;
+}
+
+/* Validation precedes every conversion to size_t and every allocation. */
+static BOOL C18MakeSpec(CGSize size, CGFloat radius, CGFloat scale, BOOL dark,
+                        C18GlassSpec *outSpec) {
+    if (!isfinite(size.width) || !isfinite(size.height) ||
+        !isfinite(scale) || scale < 1 || scale > 4 ||
+        size.width <= 2 * C18BodyInset || size.height <= 2 * C18BodyInset ||
+        size.width > 2048 || size.height > 2048) return NO;
+    const double w=size.width, h=size.height;
+    scale=C18GlassRasterScale(w,h,C18EdgeMargin,scale,C18MaxDimension,C18MaxPixels);
+    const double shadowScale=C18GlassRasterScale(w,h,C18ShadowMargin,2,C18MaxDimension,C18MaxPixels);
+    if (!(scale>0) || !(shadowScale>0)) return NO;
+    if (w <= 2 * C18BodyInset || h <= 2 * C18BodyInset) return NO;
+    const double maxR = fmin(w, h) / 2;
+    const double r = fmin(fmax(radius, 0), maxR);
+    const double ew = ceil((w + C18EdgeMargin * 2) * scale);
+    const double eh = ceil((h + C18EdgeMargin * 2) * scale);
+    const double sw = ceil((w + C18ShadowMargin * 2) * shadowScale);
+    const double sh = ceil((h + C18ShadowMargin * 2) * shadowScale);
+    if (ew > C18MaxDimension || eh > C18MaxDimension ||
+        sw > C18MaxDimension || sh > C18MaxDimension ||
+        ew * eh > C18MaxPixels || sw * sh > C18MaxPixels) return NO;
+    *outSpec = (C18GlassSpec){ w, h, r, scale, shadowScale,
+                              (size_t)ew, (size_t)eh, (size_t)sw, (size_t)sh, dark };
+    return YES;
+}
+
+static NSString *C18SpecKey(C18GlassSpec s) {
+    return [NSString stringWithFormat:@"%.17g/%.17g/%.17g/%.17g/%.17g/%d",
+                       (double)s.width, (double)s.height, (double)s.radius,
+                       (double)s.scale, (double)s.shadowScale, (int)s.dark];
+}
+
+@interface C18GlassView () {
+    UIVisualEffectView *_material;
+    CALayer *_shadowLayer, *_shadeLayer, *_glowLayer;
+    CAShapeLayer *_resizeRim, *_resizeShadow;
+    C18GlassRequest *_activeRequest;
+    C18GlassRaster *_installedRaster;
+    C18GlassSpec _desiredSpec;
+    NSString *_desiredKey, *_installedKey, *_attemptedKey;
+    CFAbsoluteTime _lastChange;
+    BOOL _flushScheduled;
+}
+@property(nonatomic, readwrite) BOOL ready;
+- (void)c18Setup;
+- (void)c18Revoke;
+- (void)c18SetReady:(BOOL)ready;
+- (void)c18RefreshGeometry;
+- (void)c18Preview:(C18GlassSpec)spec;
+- (void)c18Schedule;
+- (void)c18Flush;
+- (void)c18Install:(C18GlassRaster *)raster spec:(C18GlassSpec)spec key:(NSString *)key;
+@end
+
+@implementation C18GlassView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) [self c18Setup];
+    return self;
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    if ((self = [super initWithCoder:coder])) [self c18Setup];
+    return self;
+}
+
+- (void)c18Setup {
+    _glassCornerRadius = CGFLOAT_MAX;
+    self.backgroundColor = UIColor.clearColor;
+    self.opaque = NO;
+    self.userInteractionEnabled = NO;
+    /* Outward rims/shadow stay unclipped. Never change the host's geometry. */
+    self.clipsToBounds = NO;
+    _shadowLayer = [CALayer layer];
+    _shadeLayer = [CALayer layer];
+    _glowLayer = [CALayer layer];
+    NSDictionary *actions = @{ @"bounds": NSNull.null, @"position": NSNull.null,
+        @"contents": NSNull.null, @"hidden": NSNull.null,
+        @"cornerRadius": NSNull.null, @"contentsScale": NSNull.null };
+    for (CALayer *layer in @[_shadowLayer, _shadeLayer, _glowLayer]) {
+        layer.actions = actions;
+        layer.hidden = YES;
+    }
+    [self.layer addSublayer:_shadowLayer];
+    UIBlurEffect *effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleLight];
+    _material = [[UIVisualEffectView alloc] initWithEffect:effect];
+    _material.userInteractionEnabled = NO;
+    _material.clipsToBounds = YES;
+    _material.layer.cornerCurve = kCACornerCurveCircular;
+    _material.hidden = YES;
+    [self addSubview:_material];
+    _resizeShadow=[CAShapeLayer layer];
+    _resizeShadow.fillColor=UIColor.blackColor.CGColor;
+    _resizeShadow.opacity=0.012;
+    _resizeShadow.shadowOpacity=1;
+    _resizeShadow.shadowRadius=2.8;
+    _resizeShadow.shadowOffset=CGSizeMake(0,8.03);
+    _resizeShadow.hidden=YES;
+    [self.layer insertSublayer:_resizeShadow below:_material.layer];
+    _resizeRim=[CAShapeLayer layer];
+    _resizeRim.fillColor=UIColor.clearColor.CGColor;
+    _resizeRim.lineWidth=1;
+    _resizeRim.hidden=YES;
+    [self.layer addSublayer:_resizeRim];
+    [self.layer addSublayer:_shadeLayer];
+    [self.layer addSublayer:_glowLayer];
+    /* Same additive glow composition as the upstream renderer. */
+    _glowLayer.compositingFilter = @"plusL";
+}
+
+/* Remains noninteractive even if an owner accidentally enables interaction. */
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    (void)point; (void)event;
+    return NO;
+}
+
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    (void)point; (void)event;
+    return nil;
+}
+
+- (void)setGlassCornerRadius:(CGFloat)radius {
+    radius = isfinite(radius) ? MAX(radius, 0) : CGFLOAT_MAX;
+    if (_glassCornerRadius == radius) return;
+    _glassCornerRadius = radius;
+    [self c18RefreshGeometry];
+    [self setNeedsLayout];
+}
+
+- (void)setBounds:(CGRect)bounds {
+    const CGRect old = self.bounds;
+    [super setBounds:bounds];
+    if (_material && !CGRectEqualToRect(old, self.bounds)) [self c18RefreshGeometry];
+}
+
+- (void)setFrame:(CGRect)frame {
+    const CGRect old = self.bounds;
+    [super setFrame:frame];
+    if (_material && !CGRectEqualToRect(old, self.bounds)) [self c18RefreshGeometry];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    [self c18RefreshGeometry];
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!self.window) {
+        if (_activeRequest)
+            atomic_store_explicit(&_activeRequest->cancelled, true, memory_order_relaxed);
+        _desiredKey = nil;
+        _attemptedKey = nil;
+        [self c18Revoke];
+    } else {
+        [self c18RefreshGeometry];
+        [self setNeedsLayout];
+    }
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    [self c18RefreshGeometry];
+}
+
+- (void)c18SetReady:(BOOL)ready {
+    if (_ready == ready) return;
+    self.ready = ready;
+    if (self.readinessChanged) self.readinessChanged(self);
+}
+
+- (void)c18Revoke {
+    /* Publish not-ready before releasing any component. Does not touch any
+     * superview/background. The owner checks ready to retain its fallback. */
+    [self c18SetReady:NO];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _material.hidden = YES;
+    _resizeRim.hidden=_resizeShadow.hidden=YES;
+    for (CALayer *layer in @[_shadowLayer, _shadeLayer, _glowLayer]) {
+        layer.hidden = YES;
+        layer.contents = nil;
+    }
+    [CATransaction commit];
+    _installedRaster = nil;
+    _installedKey = nil;
+}
+
+- (void)c18RefreshGeometry {
+    if (!_material) return;
+    CGFloat scale = self.window.screen.scale;
+    if (scale <= 0) scale = self.traitCollection.displayScale;
+    if (scale <= 0) scale = UIScreen.mainScreen.scale;
+    C18GlassSpec spec;
+    const BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    if (!self.window || !C18MakeSpec(self.bounds.size, _glassCornerRadius, scale, dark, &spec)) {
+        if (_activeRequest)
+            atomic_store_explicit(&_activeRequest->cancelled, true, memory_order_relaxed);
+        _desiredKey = nil;
+        _attemptedKey = nil;
+        [self c18Revoke];
+        return;
+    }
+    NSString *key = C18SpecKey(spec);
+    _desiredSpec = spec;
+    if (![_desiredKey isEqualToString:key]) {
+        _desiredKey = key;
+        _attemptedKey = nil;
+        _lastChange = CFAbsoluteTimeGetCurrent();
+        if (_activeRequest)
+            atomic_store_explicit(&_activeRequest->cancelled, true, memory_order_relaxed);
+    }
+    if ([_installedKey isEqualToString:key] && _installedRaster) {
+        /* Bounds-origin/position changes reuse the same pixels. */
+        [self c18Install:_installedRaster spec:spec key:key];
+    } else {
+        if (_installedRaster && self.ready) [self c18Preview:spec];
+        [self c18Schedule];
+    }
+}
+
+/* During a continuous drag, redraw the exact current contour as a cheap
+ * vector preview; never stretch the previous bitmap or reuse its radius. */
+- (void)c18Preview:(C18GlassSpec)s {
+    const CGRect outer=self.bounds;
+    const CGRect body=CGRectMake(outer.origin.x+C18BodyInset,outer.origin.y+C18BodyInset,
+                              s.width-2*C18BodyInset,s.height-2*C18BodyInset);
+    const CGFloat innerRadius=MAX(s.radius-C18BodyInset,0);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _material.frame=body;
+    _material.layer.cornerRadius=innerRadius;
+    _shadowLayer.hidden=_shadeLayer.hidden=_glowLayer.hidden=YES;
+    _resizeShadow.frame=self.layer.bounds;
+    _resizeRim.frame=self.layer.bounds;
+    CGRect contour=(CGRect){CGPointZero,outer.size};
+    _resizeShadow.path=[UIBezierPath bezierPathWithRoundedRect:contour cornerRadius:s.radius].CGPath;
+    _resizeShadow.shadowPath=_resizeShadow.path;
+    _resizeRim.path=[UIBezierPath bezierPathWithRoundedRect:CGRectInset(contour,C18BodyInset,C18BodyInset)
+                                             cornerRadius:innerRadius].CGPath;
+    _resizeRim.strokeColor=[UIColor colorWithWhite:1 alpha:s.dark ? 0.18 : 0.14].CGColor;
+    _resizeRim.hidden=_resizeShadow.hidden=NO;
+    [CATransaction commit];
+}
+
+/* Trailing-edge debounce: one pending main-queue callback and one worker per
+ * instance, even under continuous resize. No repeating timer/display link.
+ * Rendering starts only after 120ms of stable pixel geometry. */
+- (void)c18Schedule {
+    if (_flushScheduled || _activeRequest || !_desiredKey || !self.window ||
+        [_attemptedKey isEqualToString:_desiredKey]) return;
+    _flushScheduled = YES;
+    const double delay = MAX(0, 0.12 - (CFAbsoluteTimeGetCurrent() - _lastChange));
+    __weak C18GlassView *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        C18GlassView *view = weakSelf;
+        if (!view) return;
+        view->_flushScheduled = NO;
+        [view c18Flush];
+    });
+}
+
+- (void)c18Flush {
+    if (!self.window || !_desiredKey || _activeRequest ||
+        [_attemptedKey isEqualToString:_desiredKey]) return;
+    if (CFAbsoluteTimeGetCurrent() - _lastChange < 0.12) {
+        [self c18Schedule];
+        return;
+    }
+    C18GlassRequest *request = [C18GlassRequest new];
+    request.spec = _desiredSpec;
+    request.key = _desiredKey;
+    _attemptedKey = request.key;
+    _activeRequest = request;
+    __weak C18GlassView *weakSelf = self;
+    dispatch_async(C18RasterQueue(), ^{
+        @autoreleasepool {
+            C18GlassRaster *raster = C18CachedRaster(request);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                C18GlassView *view = weakSelf;
+                if (!view || view->_activeRequest != request) return;
+                view->_activeRequest = nil;
+                const BOOL cancelled = C18Cancelled(request);
+                if (cancelled && [view->_attemptedKey isEqualToString:request.key])
+                    view->_attemptedKey = nil;
+                if (!cancelled && raster && view.window &&
+                    [view->_desiredKey isEqualToString:request.key]) {
+                    [view c18Install:raster spec:request.spec key:request.key];
+                }
+                if (!cancelled && !raster && [view->_desiredKey isEqualToString:request.key])
+                    [view c18Revoke];
+                /* Allocation failure returns to the native material. */
+                [view c18Schedule];
+            });
+        }
+    });
+}
+
+- (void)c18Install:(C18GlassRaster *)raster spec:(C18GlassSpec)s key:(NSString *)key {
+    if (!raster || !raster->shade || !raster->glow || !raster->shadow ||
+        !_material || !_material.effect || _material.superview != self ||
+        _shadowLayer.superlayer != self.layer || _shadeLayer.superlayer != self.layer ||
+        _glowLayer.superlayer != self.layer || !self.window ||
+        ![_desiredKey isEqualToString:key]) {
+        [self c18Revoke];
+        return;
+    }
+    const CGPoint origin = self.bounds.origin;
+    const CGRect body = CGRectMake(origin.x + C18BodyInset, origin.y + C18BodyInset,
+                     s.width - 2 * C18BodyInset, s.height - 2 * C18BodyInset);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _material.frame = body;
+    _material.layer.cornerRadius = MAX(s.radius - C18BodyInset, 0);
+    /* No stretching: frames are the exact raster pixel dimensions / scale. */
+    const CGRect edges = CGRectMake(origin.x - C18EdgeMargin, origin.y - C18EdgeMargin,
+                                     s.edgeWidth / s.scale, s.edgeHeight / s.scale);
+    _shadeLayer.frame = edges;
+    _glowLayer.frame = edges;
+    _shadeLayer.contentsScale = _glowLayer.contentsScale = s.scale;
+    _shadeLayer.contents = (__bridge id)raster->shade;
+    _glowLayer.contents = (__bridge id)raster->glow;
+    _shadowLayer.frame = CGRectMake(origin.x - C18ShadowMargin, origin.y - C18ShadowMargin,
+                                     s.shadowWidth / s.shadowScale, s.shadowHeight / s.shadowScale);
+    _shadowLayer.contentsScale = s.shadowScale;
+    _shadowLayer.contents = (__bridge id)raster->shadow;
+    _material.hidden = NO;
+    _resizeRim.hidden=_resizeShadow.hidden=YES;
+    _shadowLayer.hidden = _shadeLayer.hidden = _glowLayer.hidden = NO;
+    [CATransaction commit];
+    _installedRaster = raster;
+    _installedKey = key;
+    /* Full-layer atomic installation precedes the observable readiness event.
+     * This means configured, not a promise about compositor presentation time. */
+    [self c18SetReady:YES];
+}
+
+- (void)dealloc {
+    if (_activeRequest)
+        atomic_store_explicit(&_activeRequest->cancelled, true, memory_order_relaxed);
+}
+
+@end

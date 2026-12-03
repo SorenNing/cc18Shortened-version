@@ -190,10 +190,29 @@ def main():
             settings_added.add(name)
         from sileo_icon import install as install_sileo_icon
         sileo_added=install_sileo_icon(data,prefix)
-        assert data.keys() == (original.keys() - slim_removed) | helper_added | {target} | settings_added | sileo_added
+        docs=set()
+        for directory in (prefix+"usr/share/doc", prefix+"usr/share/doc/"+PACKAGE_ID):
+            if directory in data:
+                assert data[directory][0].isdir()
+                continue
+            info=tarfile.TarInfo(directory)
+            info.type,info.mode=tarfile.DIRTYPE,0o755
+            info.uname,info.gname="root","wheel"
+            data[directory]=(info,None)
+            docs.add(directory)
+        for filename in ("GlassPlatter-LICENSE", "GlassPlatter-NOTICE"):
+            name=prefix+"usr/share/doc/"+PACKAGE_ID+"/"+filename
+            assert name not in data
+            content=(ROOT/filename).read_bytes()
+            info=tarfile.TarInfo(name)
+            info.mode,info.size=0o644,len(content)
+            info.uname,info.gname="root","wheel"
+            data[name]=(info,content)
+            docs.add(name)
+        assert data.keys() == (original.keys() - slim_removed) | helper_added | {target} | settings_added | sileo_added | docs
         from retained_modules import verify_retained_entries
         verify_retained_entries(data, prefix)
-        assert all(data[name] == original[name] for name in data if name not in ({target} | cores | settings_added | helper_added | sileo_added)), "Overlay escaped reviewed scope"
+        assert all(data[name] == original[name] for name in data if name not in ({target} | cores | settings_added | helper_added | sileo_added | docs)), "Overlay escaped reviewed scope"
         from test_settings import verify_settings_entries
         verify_settings_entries(data, prefix, require_adapter=True)
         helper_info, helper_bytes = data[helper]

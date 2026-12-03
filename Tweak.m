@@ -3,7 +3,7 @@
 #import "C18PressDriver.h"
 #import "C18Localization.h"
 #import "C18HookRuntime.h"
-#import "C18Radius.h"
+#import "C18GlassHost.h"
 #import <QuartzCore/QuartzCore.h>
 #import <mach-o/dyld.h>
 #import <string.h>
@@ -376,6 +376,7 @@ static void C18InvalidateShell(id shell,NSUInteger generation) {
     gC18DidPresentInFlight=NO;gC18PreparingDepth=0;gC18LiveShell=nil;
     C18UptimeSetPresented(NO);
     C18FiveModulesSetPresented(NO);
+    C18GlassEndPresentation();
 }
 static void C18PrepareShell(id shell) {
     if (gMode!=5 || shell!=gC18LiveShell || !C18FiveIsPreparing()) return;
@@ -430,7 +431,10 @@ static void C18ShellBatchHook(id self,SEL cmd,id batch,id state) {
 }
 static void C18ShellLayoutHook(id self, SEL cmd) {
     if (oShellLayout) oShellLayout(self,cmd);
-    if (C18FiveIsPresented()) C18ApplyAll();
+    if (C18FiveIsPresented()) {
+        C18ApplyAll();
+        C18GlassRefreshModules(self);
+    }
 }
 static void C18ShellPresentHook(id self, SEL cmd) {
     // An existing Shell, not +shared, is the authority for this lifecycle.
@@ -443,7 +447,6 @@ static void C18ShellPresentHook(id self, SEL cmd) {
     NSUInteger generation=gC18PresentationGeneration;BOOL completed=NO;
     @try {
         C18InstallViewHooks();
-        C18RadiusReload();
         C18ReloadConfig();
         C18InstallButtonMirrors();
         C18FiveInstallModuleHooks();
@@ -460,6 +463,7 @@ static void C18ShellPresentHook(id self, SEL cmd) {
         C18ApplyAll();
         C18UptimeSetPresented(YES);
         C18FiveModulesSetPresented(YES);
+        C18GlassRefreshModules(self);
     } @finally {
         if (C18ShellSessionMatches(self,generation)) {
             gC18Presenting=NO;gC18DidPresentInFlight=NO;
@@ -475,7 +479,7 @@ static void C18ShellDismissHook(id self, SEL cmd) {
     if (oShellDismiss) oShellDismiss(self,cmd);
 }
 static void C18InstallViewHooks(void) {
-    C18RadiusInstall();
+    C18GlassInstall();
     C18NativeLayoutRestoreInstall();
     C18InstallButtonMirrors();
     C18PowerMenuInstall();

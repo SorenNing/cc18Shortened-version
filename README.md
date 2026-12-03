@@ -1,6 +1,14 @@
 # CC18 八模块版 · 1.0
 
-独立仓库 `SorenNing/cc18Shortened-version`。此仓库保留 CC18 1.0 八模块精简版完整源码快照；上游派生信息见下文。
+独立仓库 `SorenNing/cc18Shortened-version`，以软件源 1.0 的 79 文件快照为基线，不含已撤回的圆角滑块测试版。原核心仍由 `Vendor/baseline-*.deb` 提供。
+
+## GlassPlatter 外观
+
+保留 GlassPlatter 的边缘发光、暗边和阴影；背景用 UIKit `UIBlurEffectStyleLight`，不加额外底色，不做折射。根据真实视图尺寸及原生圆角重算，不更改控件布局或触控。布局刷新包括尺寸、旋转滑杆、展开和收回；已就绪的玻璃在拖动中用矢量轮廓预览，稳定后重算精细边缘与阴影。大卡片限制位图分辨率，不缩放卡片本身。
+
+已识别的底材在玻璃就绪后才替换；未识别的控件不隐藏原内容，只尝试在内容后面加玻璃。这条回退路径可能被不透明内容盖住，不能视为已适配验证。几何自动测试不代表 UIKit 合成、全部模块和全部状态已经真机验证。
+
+边缘与阴影移植自 [`ning682/GlassPlatter`](https://github.com/ning682/GlassPlatter)，改为适配 CC18 的多尺寸圆角矩形和有界位图缓存。许可和署名见 `GlassPlatter-LICENSE` 与 `GlassPlatter-NOTICE`。
 
 ## 仅保留的第三方模块
 

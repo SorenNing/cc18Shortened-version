@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Exercise the actual raster geometry helpers; UIKit integration needs a device."""
+from pathlib import Path
+import os
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+code = r'''
+#include "C18GlassMath.h"
+#include <assert.h>
+#include <stdio.h>
+static int near(double x,double y){return fabs(x-y)<1e-8;}
+int main(void){
+ assert(near(C18GlassRoundedRectSDF(30,40,50,50,50).distance,0));
+ assert(near(C18GlassRoundedRectSDF(0,50,30,50,30).distance,0));
+ assert(near(C18GlassRoundedRectSDF(90,0,90,24,24).distance,0));
+ assert(near(C18GlassRoundedRectSDF(50,0,50,50,12).distance,0));
+ assert(near(C18GlassRoundedRectSDF(50,0,50,50,0).distance,0));
+ assert(isinf(C18GlassRoundedRectSDF(0,0,0,10,1).distance));
+ assert(C18GlassRasterScale(NAN,10,2,3,2048,1048576)==0);
+ unsigned cases=0;
+ for(int i=0;i<=128;i++){
+  const double t=i/128.0;
+  const double sizes[][2]={{60+330*t,60+800*t},{60+800*t,60+330*t},
+     {60+120*t,60},{60,60+180*t},{60+1960*t,60+1960*t},{2,2+130*t}};
+  for(unsigned j=0;j<sizeof(sizes)/sizeof(*sizes);j++){
+   double w=sizes[j][0], h=sizes[j][1], r=fmin(w,h)/2;
+   assert(near(C18GlassRoundedRectSDF(w/2,0,w/2,h/2,r).distance,0));
+   assert(near(C18GlassRoundedRectSDF(0,h/2,w/2,h/2,r).distance,0));
+   double d=C18GlassRoundedRectSDF(w/3,h/3,w/2,h/2,r).distance;
+   assert(near(d,C18GlassRoundedRectSDF(h/3,w/3,h/2,w/2,r).distance));
+   for(int p=2;p<=4;p++)for(int k=0;k<2;k++){
+    double margin=k?17:2, preferred=k?2:p;
+    double sc=C18GlassRasterScale(w,h,margin,preferred,2048,1048576);
+    double ew=ceil((w+2*margin)*sc), eh=ceil((h+2*margin)*sc);
+    assert(sc>0 && sc<=preferred && ew>0 && eh>0);
+    assert(ew<=2048 && eh<=2048 && ew*eh<=1048576);
+    cases++;
+   }
+  }
+ }
+ for(int theta=0;theta<360;theta++)for(int x=-10;x<=10;x++){
+  double angle=theta*acos(-1.0)/180, nx=cos(angle), ny=sin(angle), d=x/10.;
+  double a=C18GlassRimCoverage(d,nx,ny);
+  assert(a>=0 && a<=1 && near(a+C18GlassRimCoverage(-d,nx,ny),1));
+  cases++;
+ }
+ printf("GLASS_GEOMETRY_OK %u cases\n",cases);
+}
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    p = Path(tmp)
+    source = p / 'geometry.c'
+    source.write_text(code)
+    subprocess.run([os.environ.get('CC', 'cc'), '-std=c99', '-Wall', '-Wextra', '-Werror',
+                    '-I', str(root), str(source), '-lm', '-o', str(p/'geometry')], check=True)
+    subprocess.run([str(p/'geometry')], check=True)
+renderer = (root/'C18GlassView.m').read_text()
+assert 'effectWithStyle:UIBlurEffectStyleLight' in renderer
+assert 'SystemChromeMaterial' not in renderer
+assert '[self c18Preview:spec]' in renderer and '_resizeShadow.shadowPath' in renderer
+assert '[view c18Revoke]' in renderer
+host = (root/'C18GlassHost.m').read_text()
+assert '_expandedModule' in host and 'ControlCenterModuleBackground' in host
+assert 'anchor.layer.mask==b.blank' in host
+assert 'MSHookMessageEx(materialClass' not in host
+print('GLASS_INTEGRATION_SOURCE_OK (not UIKit runtime verification)')
