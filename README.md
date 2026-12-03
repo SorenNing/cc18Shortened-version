@@ -1,6 +1,6 @@
 # CC18 八模块版 · 1.0
 
-独立仓库 `Ning9527Repo/CC18SevenModules`。从已确认的 `Ning9527Repo/C18ConnectivityFive` 提交 `7f06b36409d4145457947f25f1d4f473a636bb2e` 派生；旧仓库保留且不改动，两套源码分别维护。
+独立仓库 `SorenNing/cc18Shortened-version`。此仓库保留 CC18 1.0 八模块精简版完整源码快照；上游派生信息见下文。
 
 ## 仅保留的第三方模块
 
