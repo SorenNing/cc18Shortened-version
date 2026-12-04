@@ -100,3 +100,12 @@ follow=renderer.split('- (void)followTransitionBounds:',1)[1].split('- (void)end
 assert follow.index('!C18MakeSpec(') < follow.index('[super setBounds:bounds]')
 assert follow.index('[self c18Preview:spec]') < follow.index('[self c18SetReady:YES]')
 print('ROUND_STATE_AND_MEDIA_HANDOFF_OK (source guards)')
+
+slider = (root/'C18GlassSlider.inc').read_text()
+assert 'C18GlassInstallSliders' in host and 'C18GlassInstallSliders' in slider
+assert 'C18SliderSyncGeometry' in slider and 'C18SliderStopObserving' in host
+assert '_handleFluidSliderInteractionUpdate:' in slider and 'layoutElasticContentViews' in slider
+assert 'primarySlider' in slider and 'b.sliderTrack' in host
+assert 'C18GlassRefreshRound(view)' in host and 'C18MediaClosing==content && C18MediaLink' in host
+assert 'spec.continuous=_glassContinuousCorners;' in renderer
+print('SLIDER_AND_FOUR_FIX_GUARDS_OK')

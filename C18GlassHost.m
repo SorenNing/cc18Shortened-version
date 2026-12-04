@@ -41,6 +41,7 @@ static Class materialClass;
 @property(nonatomic, weak) UIView *panelHost;
 @property(nonatomic) BOOL ownsMask;
 @property(nonatomic) BOOL replace;
+@property(nonatomic) BOOL sliderTrack;
 @property(nonatomic) BOOL inside;
 @end
 
@@ -70,11 +71,15 @@ static BOOL C18GlassIsMaterial(id view) {
     return materialClass && [view isKindOfClass:materialClass];
 }
 static CGFloat C18GlassNativeRadius(UIView *view);
+static BOOL C18GlassSliderView(id view);
+static BOOL C18GlassSliderMaterial(UIView *view);
 static __weak UIView *C18MediaClosing;
 static CADisplayLink *C18MediaLink;
 static NSUInteger C18MediaGeneration;
 static CFTimeInterval C18MediaDeadline;
 static void C18MediaStop(void);
+static void C18SliderStopObserving(void);
+static void C18SliderRefreshOwner(UIView *owner);
 static BOOL C18MediaAlign(C18GlassBinding *binding);
 static void C18GlassRestoreMask(C18GlassBinding *b) {
     if (b.ownsMask && b.blank && b.anchor.layer.mask==b.blank)
@@ -114,13 +119,29 @@ static void C18GlassApplyVisibility(C18GlassBinding *b) {
         [b.glass.layer removeAnimationForKey:@"c18.native.opacity"];
         b.nativeOpacityAnimation=nil; return;
     }
-    b.glass.hidden=a.hidden || !b.glass.ready;
-    if (b.glass.layer.opacity!=a.layer.opacity) b.glass.layer.opacity=a.layer.opacity;
-    if (C18GlassIs(b.module,"C18ConnectivityView") && C18GlassIs(a.superview,"C18RoundButton")) {
+    UIView *roundButton=a.superview;
+    if (C18GlassIs(b.module,"C18ConnectivityView") && C18GlassIs(roundButton,"C18RoundButton") &&
+        [roundButton isKindOfClass:UIControl.class] && a==C18GlassIvar(roundButton,"_normalBackground")) {
+        UIControl *control=(UIControl *)roundButton;
+        b.glass.hidden=roundButton.hidden || control.selected || !b.glass.ready;
+        CALayer *controlLayer=roundButton.layer.presentationLayer ?: roundButton.layer;
+        b.glass.layer.opacity=controlLayer.opacity;
         [b.glass.layer removeAnimationForKey:@"c18.native.opacity"];
         b.nativeOpacityAnimation=nil;
         return;
     }
+    if (b.sliderTrack) {
+        UIView *owner=a.superview;
+        while (owner && owner!=b.module && !C18GlassSliderView(owner) &&
+               !C18GlassIs(owner,"MRUContinuousSliderView")) owner=owner.superview;
+        b.glass.hidden=(owner && owner.hidden) || !b.glass.ready;
+        b.glass.layer.opacity=1.0;
+        [b.glass.layer removeAnimationForKey:@"c18.native.opacity"];
+        b.nativeOpacityAnimation=nil;
+        return;
+    }
+    b.glass.hidden=a.hidden || !b.glass.ready;
+    if (b.glass.layer.opacity!=a.layer.opacity) b.glass.layer.opacity=a.layer.opacity;
     CAAnimation *animation=[a.layer animationForKey:@"opacity"];
     if (animation && animation!=b.nativeOpacityAnimation) {
         CAAnimation *copy=[animation copy];
@@ -144,15 +165,22 @@ static void C18GlassBind(UIView *anchor, UIView *module, BOOL replace, BOOL insi
         !C18GlassFiniteRect(anchor.bounds) || !isfinite(corner)) return;
     UIView *parent=inside ? anchor : anchor.superview;
     if (!parent || (!inside && !CATransform3DIsAffine(anchor.layer.transform))) return;
+    BOOL sliderTrack=NO;
+    if (!inside) {
+        for (UIView *p=anchor.superview; p; p=p.superview) {
+            if (C18GlassSliderView(p) || C18GlassIs(p,"MRUContinuousSliderView")) { sliderTrack=YES; break; }
+            if (p==module) break;
+        }
+    }
     C18GlassBinding *b=objc_getAssociatedObject(anchor,&bindingKey);
     if (b) {
         if (b.replace!=replace || b.inside!=inside) C18GlassRestoreMask(b);
-        b.replace=replace; b.module=module; b.inside=inside;
+        b.replace=replace; b.module=module; b.inside=inside; b.sliderTrack=sliderTrack;
     }
     [seen addObject:anchor];
     if (!b) {
         b=[C18GlassBinding new];
-        b.anchor=anchor; b.module=module; b.replace=replace; b.inside=inside;
+        b.anchor=anchor; b.module=module; b.replace=replace; b.inside=inside; b.sliderTrack=sliderTrack;
         b.glass=[[C18GlassView alloc] initWithFrame:CGRectZero];
         b.glass.hidden=YES;
         b.glass.accessibilityElementsHidden=YES;
@@ -183,6 +211,7 @@ static void C18GlassBind(UIView *anchor, UIView *module, BOOL replace, BOOL insi
     b.glass.glassContinuousCorners=[anchor.layer.cornerCurve isEqualToString:kCACornerCurveContinuous];
     // Never commit final model position/bounds on top of a live presentation sample.
     if (C18MediaAlign(b)) { C18GlassApplyVisibility(b); return; }
+    if (b.sliderTrack && anchor.layer.animationKeys.count) { C18GlassApplyVisibility(b); return; }
     // Match the real affine geometry, not the bounding box after rotation;
     // a vertical slider may be hosted inside a rotated native rotor.
     if (inside) {
@@ -383,6 +412,7 @@ void C18GlassRefreshModules(id shell) {
 }
 void C18GlassEndPresentation(void) {
     C18MediaStop();
+    C18SliderStopObserving();
     // Called before native dismiss cleanup. Defer detach one main-queue turn;
     // if a new presentation already began, keep the same live bindings.
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -419,9 +449,22 @@ static void c18Layout2(id view,SEL cmd) {
     C18GlassBindMedia(view,[NSMutableSet set]);
     [CATransaction commit];
 }
-C18_GLASS_LAYOUT(4) C18_GLASS_LAYOUT(5) C18_GLASS_LAYOUT(6) C18_GLASS_LAYOUT(7)
-C18_GLASS_LAYOUT(8) C18_GLASS_LAYOUT(9) C18_GLASS_LAYOUT(10) C18_GLASS_LAYOUT(11)
-C18_GLASS_LAYOUT(12) C18_GLASS_LAYOUT(13)
+C18_GLASS_LAYOUT(4) C18_GLASS_LAYOUT(5)
+static IMP c18Original6;
+static void c18Layout6(id view,SEL cmd) {
+    if (c18Original6) ((void(*)(id,SEL))c18Original6)(view,cmd);
+    C18GlassRefreshRound(view);
+}
+C18_GLASS_LAYOUT(7) C18_GLASS_LAYOUT(8) C18_GLASS_LAYOUT(9) C18_GLASS_LAYOUT(10)
+#define C18_SLIDER_LAYOUT(N) \
+    static IMP c18Original##N; \
+    static void c18Layout##N(id view,SEL cmd) { \
+        if (c18Original##N) ((void(*)(id,SEL))c18Original##N)(view,cmd); \
+        C18SliderRefreshOwner(view); \
+    }
+C18_SLIDER_LAYOUT(11) C18_SLIDER_LAYOUT(12)
+#undef C18_SLIDER_LAYOUT
+C18_GLASS_LAYOUT(13)
 #undef C18_GLASS_LAYOUT
 static void C18GlassRefreshLive(void) {
     id shell=C18FiveLiveShell();
@@ -498,12 +541,13 @@ static void C18GlassFinish(id shell,SEL cmd,id module,BOOL animated) {
     NSUInteger gen=C18FivePresentationGeneration();
     if (finishOriginal) ((void(*)(id,SEL,id,BOOL))finishOriginal)(shell,cmd,module,animated);
     if (shell!=C18FiveLiveShell() || gen!=C18FivePresentationGeneration()) return;
-    if (C18MediaLink) C18MediaStop();
     UIView *content=C18FiveObject(module,sel_registerName("contentView"));
     if (C18GlassIs(content,"C18NowPlayingView")) [content layoutIfNeeded];
-    // Native has returned content to its compact parent. Resolve pending layout
-    // on this module only, then discard expanded bindings absent in this pass.
+    // Keep presentation-layer sampling alive through both native layout passes.
+    // NowPlaying's layout hook can change _material after the shell animation
+    // completes; stopping before these calls leaves the overlay on stale bounds.
     if ([module isKindOfClass:UIView.class]) [(UIView *)module layoutIfNeeded];
+    if (C18MediaClosing==content && C18MediaLink) C18MediaStop();
     finishingCollapse=YES;
     @try { C18GlassRefreshModules(shell); } @finally { finishingCollapse=NO; }
     C18GlassQueueRefresh();
@@ -542,6 +586,7 @@ void C18GlassInstall(void) {
     materialClass=objc_getClass("MTMaterialView");
     C18GlassInstallPanels();
     C18GlassInstallConnectivity();
+    C18GlassInstallSliders();
     SEL selector=@selector(layoutSubviews);
 #define C18_PAIR(N) {(IMP)c18Layout##N, &c18Original##N}
     const struct { IMP hook; IMP *original; } hooks[]={

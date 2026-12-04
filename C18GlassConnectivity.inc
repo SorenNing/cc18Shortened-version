@@ -35,11 +35,8 @@ static void C18GlassBindRound(UIView *button, UIView *scope, NSMutableSet<UIView
     C18GlassBind(surface,scope,YES,NO,radius,seen);
 }
 
-static IMP c18RoundStateOriginal;
-static void C18GlassRoundState(id self,SEL cmd,BOOL animated) {
-    ((void(*)(id,SEL,BOOL))c18RoundStateOriginal)(self,cmd,animated);
-    if (!NSThread.isMainThread || ![self window]) return;
-    UIView *button=self;
+static void C18GlassRefreshRound(UIView *button) {
+    if (!NSThread.isMainThread || !button.window) return;
     UIView *root=C18GlassIvar(C18FiveLiveShell(),"_root");
     if (!root || ![button isDescendantOfView:root]) return;
     UIView *scope=button.superview;
@@ -48,6 +45,12 @@ static void C18GlassRoundState(id self,SEL cmd,BOOL animated) {
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     C18GlassBindRound(button,scope,[NSMutableSet set]);
     [CATransaction commit];
+}
+
+static IMP c18RoundStateOriginal;
+static void C18GlassRoundState(id self,SEL cmd,BOOL animated) {
+    ((void(*)(id,SEL,BOOL))c18RoundStateOriginal)(self,cmd,animated);
+    C18GlassRefreshRound(self);
 }
 
 static void C18GlassInstallConnectivity(void) {

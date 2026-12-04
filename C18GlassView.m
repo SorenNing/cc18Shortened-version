@@ -395,6 +395,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     CGFloat scale=MAX(self.window.screen.scale,1);
     BOOL dark=self.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark;
     if (!self.window || !C18MakeSpec(bounds.size,radius,scale,dark,&spec)) return;
+    spec.continuous=_glassContinuousCorners;
     if (!_followingTransition) {
         _followingTransition=YES;
         if (_activeRequest) atomic_store_explicit(&_activeRequest->cancelled, true, memory_order_relaxed);
