@@ -340,7 +340,7 @@ void C18GlassRefreshModules(id shell) {
         static char tintKey;
         CALayer *tint=objc_getAssociatedObject(full,&tintKey);
         if (!tint) {
-            tint=[CALayer layer]; tint.backgroundColor=[UIColor colorWithWhite:0.40 alpha:0.18].CGColor;
+            tint=[CALayer layer]; tint.backgroundColor=[UIColor colorWithWhite:0.40 alpha:0.28].CGColor;
             [full.layer addSublayer:tint]; objc_setAssociatedObject(full,&tintKey,tint,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         tint.frame=full.bounds;
