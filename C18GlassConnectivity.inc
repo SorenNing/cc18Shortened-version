@@ -1,11 +1,11 @@
 // Connectivity-only surfaces. This fragment is included in C18GlassHost.m
 // after the generic glass helpers and before C18GlassWalk.
-static BOOL C18GlassVisitConnectivity(UIView *view, UIView *scope, NSMutableSet<UIView *> *seen);
-static IMP c18ConnectivityPreviewOriginal;
+static IMP c18ConnectivityPreviewOriginal, c18ConnectivityDismissPreviewOriginal;
 static UITargetedPreview *C18GlassConnectivityPreview(id self, SEL cmd,
         UIContextMenuInteraction *interaction, UIContextMenuConfiguration *configuration) {
-    UITargetedPreview *native=c18ConnectivityPreviewOriginal
-        ? ((id(*)(id,SEL,id,id))c18ConnectivityPreviewOriginal)(self,cmd,interaction,configuration) : nil;
+    IMP orig=cmd==sel_registerName("contextMenuInteraction:previewForDismissingMenuWithConfiguration:")
+        ? c18ConnectivityDismissPreviewOriginal : c18ConnectivityPreviewOriginal;
+    UITargetedPreview *native=orig ? ((id(*)(id,SEL,id,id))orig)(self,cmd,interaction,configuration) : nil;
     // Only customize a C18Tile's own preview; leave unrelated/system menus and
     // every other delegate's preview path intact.
     UIView *source=interaction.view;
@@ -20,13 +20,17 @@ static UITargetedPreview *C18GlassConnectivityPreview(id self, SEL cmd,
     return native.target ? [[UITargetedPreview alloc] initWithView:source parameters:parameters target:native.target] : [[UITargetedPreview alloc] initWithView:source parameters:parameters];
 }
 static void C18GlassInstallConnectivity(void) {
-    static BOOL installed;
-    if (installed) return;
+    static BOOL installed[2];
     Class cls=objc_getClass("C18Tile");
-    SEL selector=sel_registerName("contextMenuInteraction:previewForHighlightingMenuWithConfiguration:");
-    if (!cls || !C18HookCanInstall(cls,selector,"@",@[@"@",@"@"])) return;
-    installed=YES;
-    MSHookMessageEx(cls,selector,(IMP)C18GlassConnectivityPreview,&c18ConnectivityPreviewOriginal);
+    const char *names[]={"contextMenuInteraction:previewForHighlightingMenuWithConfiguration:",
+                        "contextMenuInteraction:previewForDismissingMenuWithConfiguration:"};
+    IMP *orig[]={&c18ConnectivityPreviewOriginal,&c18ConnectivityDismissPreviewOriginal};
+    for (NSUInteger i=0;i<2;i++) {
+        SEL selector=sel_registerName(names[i]);
+        if (installed[i] || !C18HookCanInstall(cls,selector,"@",@[@"@",@"@"])) continue;
+        installed[i]=YES;
+        MSHookMessageEx(cls,selector,(IMP)C18GlassConnectivityPreview,orig[i]);
+    }
 }
 static BOOL C18GlassVisitConnectivity(UIView *view, UIView *scope, NSMutableSet<UIView *> *seen) {
     if (!view || !scope || !seen || !C18GlassIs(view,"C18ConnectivityView") ||
@@ -54,11 +58,10 @@ static BOOL C18GlassVisitConnectivity(UIView *view, UIView *scope, NSMutableSet<
                          !surface.gestureRecognizers.count && !surface.isAccessibilityElement &&
                          !surface.interactions.count) eligible=YES;
                 if (eligible) {
-                    // Mount a round button's glass inside its own normal plate:
-                    // native alpha/hidden now applies atomically to glyph state changes.
-                    BOOL inside=round && surface.class==UIView.class;
+                    // Sibling at the normal plate's existing z-order, below the selected
+                    // plate / glyph. Mask normal paint, not the button or its clips.
                     CGFloat r=round ? MIN(surface.bounds.size.width,surface.bounds.size.height)*0.5 : surface.layer.cornerRadius;
-                    C18GlassBind(surface,scope,!inside,inside,r,seen);
+                    C18GlassBind(surface,scope,YES,NO,r,seen);
                     visited=YES;
                 }
             }

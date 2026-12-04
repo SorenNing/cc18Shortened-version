@@ -289,7 +289,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     C18GlassSpec _desiredSpec;
     NSString *_desiredKey, *_installedKey, *_attemptedKey;
     CFAbsoluteTime _lastChange;
-    BOOL _flushScheduled, _glassContinuousCorners;
+    BOOL _flushScheduled, _glassContinuousCorners, _followingTransition;
 }
 @property(nonatomic, readwrite) BOOL ready;
 - (void)c18Setup;
@@ -340,7 +340,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     _material.hidden = YES;
     [self addSubview:_material];
     _tintLayer=[CALayer layer];
-    _tintLayer.backgroundColor=[UIColor colorWithWhite:0.40 alpha:0.16].CGColor;
+    _tintLayer.backgroundColor=[UIColor colorWithWhite:0.40 alpha:0.24].CGColor;
     _tintLayer.hidden=YES;
     [self.layer addSublayer:_tintLayer];
     _resizeShadow=[CAShapeLayer layer];
@@ -387,6 +387,25 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     _glassContinuousCorners=continuous;
     _material.layer.cornerCurve=continuous ? kCACornerCurveContinuous : kCACornerCurveCircular;
     [self c18RefreshGeometry];
+    [self setNeedsLayout];
+}
+
+- (void)followTransitionBounds:(CGRect)bounds radius:(CGFloat)radius {
+    if (!_followingTransition) {
+        _followingTransition=YES;
+        if (_activeRequest) atomic_store_explicit(&_activeRequest->cancelled, true, memory_order_relaxed);
+        _desiredKey=nil; _attemptedKey=nil;
+    }
+    if (!CGRectEqualToRect(self.bounds,bounds)) [super setBounds:bounds];
+    C18GlassSpec spec;
+    CGFloat scale=MAX(self.window.screen.scale,1);
+    BOOL dark=self.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark;
+    if (C18MakeSpec(bounds.size,radius,scale,dark,&spec)) [self c18Preview:spec];
+}
+- (void)endTransitionGeometry {
+    if (!_followingTransition) return;
+    _followingTransition=NO;
+    // A final layout is required even if the compact bounds equal the last sample.
     [self setNeedsLayout];
 }
 
@@ -450,7 +469,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
 }
 
 - (void)c18RefreshGeometry {
-    if (!_material) return;
+    if (!_material || _followingTransition) return;
     CGFloat scale = self.window.screen.scale;
     if (scale <= 0) scale = self.traitCollection.displayScale;
     if (scale <= 0) scale = UIScreen.mainScreen.scale;

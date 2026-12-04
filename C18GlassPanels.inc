@@ -1,6 +1,5 @@
 // Include after C18GlassWalk. Menu cards are siblings of module wrappers.
 static void C18GlassQueueRefresh(void);
-static __weak C18GlassBinding *C18PanelLast;
 
 static BOOL C18PanelFits(UIView *v, UIView *card) {
     if (!v || v.superview!=card || !CGAffineTransformIsIdentity(v.transform)) return NO;
@@ -45,19 +44,22 @@ static void C18GlassVisitPanels(id shell, UIView *root, NSMutableSet<UIView *> *
     if ([root isKindOfClass:UIView.class] && root==C18GlassIvar(shell,"_root") && root.window &&
         C18GlassIs(host,"C18ScaledHostView") && host.superview==root && card.superview==host &&
         card.window==root.window) leaf=C18PanelSurface(vc,card);
-    C18GlassBinding *last=C18PanelLast, *current=nil;
-    if (leaf) {
-        CGFloat radius=leaf.layer.cornerRadius;
-        if (radius<=0 && card.clipsToBounds) radius=card.layer.cornerRadius;
-        C18GlassBind(leaf,card,YES,NO,radius,seen);
-        current=objc_getAssociatedObject(leaf,&bindingKey);
-        if (current.module!=card || ![seen containsObject:leaf]) current=nil;
+    if (!leaf) return;
+    CGFloat radius=leaf.layer.cornerRadius;
+    if (radius<=0 && card.clipsToBounds) radius=card.layer.cornerRadius;
+    C18GlassBind(leaf,card,YES,NO,radius,seen);
+    if ([seen containsObject:leaf]) {
+        C18GlassBinding *binding=objc_getAssociatedObject(leaf,&bindingKey);
+        binding.panelHost=host;
     }
-    // The general module sweep intentionally retains unseen descendants of
-    // shellRoot. A closing menu can still be there during its exit animation.
-    if (last && last!=current && objc_getAssociatedObject(last.anchor,&bindingKey)==last &&
-        ![seen containsObject:last.anchor]) C18GlassDetach(last);
-    C18PanelLast=current;
+}
+
+// The native controller pointer can clear before its exit animation ends.
+// Keep the exact retiring card masked while it is still in its original host.
+static BOOL C18PanelRetainWhileAttached(C18GlassBinding *binding, UIView *root) {
+    UIView *host=binding.panelHost, *card=binding.module, *anchor=binding.anchor;
+    return host && card && anchor && root.window && host.superview==root &&
+        card.superview==host && anchor.superview==card && binding.glass.superview==card;
 }
 
 static IMP C18PanelPresentOrig, C18PanelDismissOrig, C18PanelFinishOrig, C18PanelFitOrig;

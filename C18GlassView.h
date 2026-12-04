@@ -22,6 +22,8 @@ API_AVAILABLE(ios(13.0))
 @property(nonatomic) CGFloat glassCornerRadius;
 /** Match the native continuous/circular contour. */
 @property(nonatomic) BOOL glassContinuousCorners;
+- (void)followTransitionBounds:(CGRect)bounds radius:(CGFloat)radius;
+- (void)endTransitionGeometry;
 
 /** YES only after the Light material and decorative layers are installed.
  * After the initial raster, a vector preview follows active resizing.

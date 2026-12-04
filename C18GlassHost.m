@@ -38,6 +38,7 @@ static Class materialClass;
 @property(nonatomic, strong) CALayer *originalMask;
 @property(nonatomic, strong) CAAnimation *nativeOpacityAnimation;
 @property(nonatomic, weak) UIView *shellRoot;
+@property(nonatomic, weak) UIView *panelHost;
 @property(nonatomic) BOOL ownsMask;
 @property(nonatomic) BOOL replace;
 @property(nonatomic) BOOL inside;
@@ -69,6 +70,12 @@ static BOOL C18GlassIsMaterial(id view) {
     return materialClass && [view isKindOfClass:materialClass];
 }
 static CGFloat C18GlassNativeRadius(UIView *view);
+static __weak UIView *C18MediaClosing;
+static CADisplayLink *C18MediaLink;
+static NSUInteger C18MediaGeneration;
+static CFTimeInterval C18MediaDeadline;
+static void C18MediaStop(void);
+static void C18MediaAlign(C18GlassBinding *binding);
 static void C18GlassRestoreMask(C18GlassBinding *b) {
     if (b.ownsMask && b.blank && b.anchor.layer.mask==b.blank)
         b.anchor.layer.mask=b.originalMask;
@@ -185,6 +192,7 @@ static void C18GlassBind(UIView *anchor, UIView *module, BOOL replace, BOOL insi
     b.glass.glassCornerRadius=nativeRadius;
     b.glass.glassContinuousCorners=[anchor.layer.cornerCurve isEqualToString:kCACornerCurveContinuous];
     C18GlassApplyVisibility(b);
+    C18MediaAlign(b);
 }
 
 static BOOL C18GlassSliderMaterial(UIView *view) {
@@ -282,6 +290,25 @@ static void C18GlassWalk(UIView *view, UIView *scope, BOOL slider,
     }
 }
 
+// Give the known uptime module one plate owner instead of walking every
+// nested material (including the two full-card CC18 wrapper candidates).
+static BOOL C18GlassVisitUptime(UIView *wrapper, UIView *content, NSMutableSet<UIView *> *seen) {
+    id identifier=C18FiveObject(wrapper,sel_registerName("identifier"));
+    if (![identifier isEqual:@"com.mtac.uptimemodule"] || ![content isKindOfClass:UIView.class]) return NO;
+    UIView *inner=C18GlassExplicitSurface(content), *outer=C18GlassExplicitSurface(wrapper);
+    UIView *anchor=nil, *scope=nil;
+    if (inner && !inner.hidden && C18GlassCoveringSurface(inner,content)) { anchor=inner; scope=content; }
+    else if (outer && !outer.hidden && C18GlassCoveringSurface(outer,wrapper)) { anchor=outer; scope=wrapper; }
+    // Retire an older uptime overlay if the native wrapper switched owners.
+    for (C18GlassBinding *binding in bindings.allObjects) {
+        UIView *old=binding.anchor;
+        if (old && old!=anchor && ([old isDescendantOfView:wrapper] ||
+                                    [old isDescendantOfView:content])) C18GlassDetach(binding);
+    }
+    if (anchor) C18GlassBind(anchor,scope,YES,NO,anchor.layer.cornerRadius,seen);
+    return YES;
+}
+
 #include "C18GlassPanels.inc"
 
 static BOOL refreshing;
@@ -319,10 +346,11 @@ void C18GlassRefreshModules(id shell) {
         }
         for (UIView *wrapper in modules) {
             if (![wrapper isKindOfClass:UIView.class]) continue;
-            NSUInteger budget=4096;
-            if ([wrapper isDescendantOfView:shellRoot]) C18GlassWalk(wrapper,wrapper,NO,seen,0,&budget);
             // Expanded content can be reparented outside its module wrapper.
             UIView *content=C18FiveObject(wrapper,sel_registerName("contentView"));
+            if ([wrapper isDescendantOfView:shellRoot] && C18GlassVisitUptime(wrapper,content,seen)) continue;
+            NSUInteger budget=4096;
+            if ([wrapper isDescendantOfView:shellRoot]) C18GlassWalk(wrapper,wrapper,NO,seen,0,&budget);
             if ([content isKindOfClass:UIView.class] && content.window &&
                 [content isDescendantOfView:shellRoot] && ![content isDescendantOfView:wrapper]) {
                 NSUInteger expandedBudget=2048;
@@ -333,6 +361,7 @@ void C18GlassRefreshModules(id shell) {
         for (C18GlassBinding *b in bindings.allObjects) {
             if (!b.anchor) { C18GlassDetach(b); continue; }
             if ([seen containsObject:b.anchor]) continue;
+            if (C18PanelRetainWhileAttached(b,shellRoot)) continue;
             if (!finishingCollapse && b.anchor.superview && b.shellRoot==shellRoot && b.module &&
                 b.glass.superview==(b.inside ? b.anchor : b.anchor.superview) &&
                 [b.anchor isDescendantOfView:b.module] && [b.anchor isDescendantOfView:shellRoot]) {
@@ -347,6 +376,7 @@ void C18GlassRefreshModules(id shell) {
     }
 }
 void C18GlassEndPresentation(void) {
+    C18MediaStop();
     // Called before native dismiss cleanup. Defer detach one main-queue turn;
     // if a new presentation already began, keep the same live bindings.
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -393,7 +423,57 @@ static void C18GlassExpand(id shell,SEL cmd,id module) {
     if (expandOriginal) ((void(*)(id,SEL,id))expandOriginal)(shell,cmd,module);
     C18GlassRefreshLive();
 }
+// The native animator changes _material geometry in NowPlaying layout. Read
+// its presentation layer, not its already-final model bounds, during collapse.
+static void C18MediaAlign(C18GlassBinding *binding) {
+    UIView *media=C18MediaClosing;
+    if (!media || binding.anchor!=C18GlassIvar(media,"_material") || binding.inside ||
+        !binding.anchor.superview || binding.anchor.superview!=binding.glass.superview) return;
+    CALayer *native=binding.anchor.layer.presentationLayer ?: binding.anchor.layer;
+    if (!C18GlassFiniteRect(native.bounds) || !isfinite(native.cornerRadius) ||
+        !isfinite(native.position.x) || !isfinite(native.position.y) || !CATransform3DIsAffine(native.transform)) return;
+    binding.glass.layer.transform=native.transform;
+    binding.glass.layer.anchorPoint=native.anchorPoint;
+    binding.glass.layer.position=native.position;
+    [binding.glass followTransitionBounds:native.bounds radius:native.cornerRadius];
+}
+static void C18MediaStop(void) {
+    UIView *anchor=C18GlassIvar(C18MediaClosing,"_material");
+    C18GlassBinding *binding=anchor ? objc_getAssociatedObject(anchor,&bindingKey) : nil;
+    C18MediaClosing=nil;
+    [C18MediaLink invalidate]; C18MediaLink=nil;
+    [binding.glass endTransitionGeometry];
+}
+@interface C18MediaFrameObserver : NSObject
+- (void)tick:(CADisplayLink *)link;
+@end
+@implementation C18MediaFrameObserver
+- (void)tick:(CADisplayLink *)link {
+    if (link!=C18MediaLink) return;
+    if (!C18MediaClosing || C18MediaGeneration!=C18FivePresentationGeneration() ||
+        CACurrentMediaTime()>C18MediaDeadline) {
+        C18MediaStop(); C18GlassRefreshLive(); return;
+    }
+    UIView *anchor=C18GlassIvar(C18MediaClosing,"_material");
+    C18GlassBinding *binding=anchor ? objc_getAssociatedObject(anchor,&bindingKey) : nil;
+    if (!binding) return;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    C18MediaAlign(binding);
+    [CATransaction commit];
+}
+@end
 static void C18GlassCollapse(id shell,SEL cmd) {
+    if (shell==C18FiveLiveShell() && !C18MediaLink) {
+        id module=C18GlassIvar(shell,"_expandedModule");
+        UIView *media=C18FiveObject(module,sel_registerName("contentView"));
+        if (C18GlassIs(media,"C18NowPlayingView")) {
+            C18MediaClosing=media;
+            C18MediaGeneration=C18FivePresentationGeneration();
+            C18MediaDeadline=CACurrentMediaTime()+1.2;
+            C18MediaLink=[CADisplayLink displayLinkWithTarget:[C18MediaFrameObserver new] selector:@selector(tick:)];
+            [C18MediaLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+        }
+    }
     if (collapseOriginal) ((void(*)(id,SEL))collapseOriginal)(shell,cmd);
     C18GlassRefreshLive();
 }
@@ -401,6 +481,7 @@ static void C18GlassFinish(id shell,SEL cmd,id module,BOOL animated) {
     NSUInteger gen=C18FivePresentationGeneration();
     if (finishOriginal) ((void(*)(id,SEL,id,BOOL))finishOriginal)(shell,cmd,module,animated);
     if (shell!=C18FiveLiveShell() || gen!=C18FivePresentationGeneration()) return;
+    if (C18MediaLink) C18MediaStop();
     // Native has returned content to its compact parent. Resolve pending layout
     // on this module only, then discard expanded bindings absent in this pass.
     if ([module isKindOfClass:UIView.class]) [(UIView *)module layoutIfNeeded];
