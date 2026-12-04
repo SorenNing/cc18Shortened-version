@@ -302,7 +302,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
 
 @interface C18GlassView () {
     UIVisualEffectView *_material;
-    CALayer *_tintLayer, *_neutralTintLayer, *_shadowLayer, *_shadeLayer, *_glowLayer;
+    CALayer *_tintLayer, *_neutralTintLayer, *_warmTintLayer, *_shadowLayer, *_shadeLayer, *_glowLayer;
     CAShapeLayer *_resizeRim, *_resizeShadow;
     C18GlassRequest *_activeRequest;
     C18GlassRaster *_installedRaster;
@@ -319,6 +319,8 @@ static NSString *C18SpecKey(C18GlassSpec s) {
 - (void)c18ScheduleImmediate:(BOOL)immediate;
 - (void)c18FlushNow:(BOOL)immediate;
 - (void)c18Preview:(C18GlassSpec)spec;
+- (void)c18RetargetRaster:(C18GlassSpec)spec;
+- (void)c18LayoutTints:(CGRect)body radius:(CGFloat)radius;
 - (void)c18Schedule;
 - (void)c18Flush;
 - (void)c18Install:(C18GlassRaster *)raster spec:(C18GlassSpec)spec key:(NSString *)key;
@@ -369,6 +371,10 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     _neutralTintLayer.backgroundColor=[UIColor colorWithWhite:0.40 alpha:0.35].CGColor;
     _neutralTintLayer.hidden=YES;
     [self.layer addSublayer:_neutralTintLayer];
+    _warmTintLayer=[CALayer layer];
+    _warmTintLayer.backgroundColor=[UIColor colorWithRed:0.46 green:0.44 blue:0.41 alpha:0.15].CGColor;
+    _warmTintLayer.hidden=YES;
+    [self.layer addSublayer:_warmTintLayer];
     _resizeShadow=[CAShapeLayer layer];
     _resizeShadow.fillColor=UIColor.blackColor.CGColor;
     _resizeShadow.opacity=0.012;
@@ -436,37 +442,8 @@ static NSString *C18SpecKey(C18GlassSpec s) {
         [self c18Install:cached spec:spec key:key];
         return;
     }
-    if (_installedRaster && _installedRaster->shade && _installedRaster->glow && _installedRaster->shadow) {
-        const CGPoint origin = self.bounds.origin;
-        const CGRect body = CGRectMake(origin.x + C18BodyInset, origin.y + C18BodyInset,
-                                       spec.width - 2 * C18BodyInset, spec.height - 2 * C18BodyInset);
-        const CGFloat innerRadius = MAX(spec.radius - C18BodyInset, 0);
-        const CGRect edges = CGRectMake(origin.x - C18EdgeMargin, origin.y - C18EdgeMargin,
-                                        spec.width + C18EdgeMargin * 2, spec.height + C18EdgeMargin * 2);
-        const CGRect shadowRect = CGRectMake(origin.x - C18ShadowMargin, origin.y - C18ShadowMargin,
-                                             spec.width + C18ShadowMargin * 2, spec.height + C18ShadowMargin * 2);
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        _material.frame = body;
-        _material.layer.cornerRadius = innerRadius;
-        _material.layer.cornerCurve = kCACornerCurveCircular;
-        _material.hidden = NO;
-        _tintLayer.frame = body;
-        _tintLayer.cornerRadius = innerRadius;
-        _tintLayer.cornerCurve = kCACornerCurveCircular;
-        _tintLayer.masksToBounds = YES;
-        _tintLayer.hidden = NO;
-        _neutralTintLayer.frame = body;
-        _neutralTintLayer.cornerRadius = innerRadius;
-        _neutralTintLayer.cornerCurve = kCACornerCurveCircular;
-        _neutralTintLayer.masksToBounds = YES;
-        _neutralTintLayer.hidden = NO;
-        _shadeLayer.frame = edges;
-        _glowLayer.frame = edges;
-        _shadowLayer.frame = shadowRect;
-        _resizeRim.hidden = _resizeShadow.hidden = YES;
-        _shadowLayer.hidden = _shadeLayer.hidden = _glowLayer.hidden = NO;
-        [CATransaction commit];
+    if (_installedRaster) {
+        [self c18RetargetRaster:spec];
         [self c18SetReady:YES];
         return;
     }
@@ -476,7 +453,11 @@ static NSString *C18SpecKey(C18GlassSpec s) {
 - (void)endTransitionGeometry {
     if (!_followingTransition) return;
     _followingTransition=NO;
+    // Do not hand off to the weaker vector preview at the final size.
+    // Force the final raster now; keep the full composite until it arrives.
+    _attemptedKey=nil;
     [self c18RefreshGeometry];
+    [self c18ScheduleImmediate:YES];
     [self setNeedsLayout];
 }
 
@@ -531,6 +512,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     _material.hidden = YES;
     _tintLayer.hidden=YES;
     _neutralTintLayer.hidden=YES;
+    _warmTintLayer.hidden=YES;
     _resizeRim.hidden=_resizeShadow.hidden=YES;
     for (CALayer *layer in @[_shadowLayer, _shadeLayer, _glowLayer]) {
         layer.hidden = YES;
@@ -584,13 +566,54 @@ static NSString *C18SpecKey(C18GlassSpec s) {
         fabs(_installedSpec.height - spec.height) < 0.01 &&
         fabs(_installedSpec.radius - spec.radius) < 0.01 &&
         _installedSpec.scale == spec.scale;
-    if (!sameGeometry) [self c18Preview:spec];
+    if (_installedRaster) [self c18RetargetRaster:spec];
+    else [self c18Preview:spec];
     [self c18SetReady:YES];
     [self c18ScheduleImmediate:(!_installedRaster || sameGeometry)];
 }
 
-/* During a continuous drag, redraw the exact current contour as a cheap
- * vector preview; never stretch the previous bitmap or reuse its radius. */
+- (void)c18LayoutTints:(CGRect)body radius:(CGFloat)radius {
+    for (CALayer *layer in @[_tintLayer,_neutralTintLayer,_warmTintLayer]) {
+        layer.frame=body;
+        layer.cornerRadius=radius;
+        layer.cornerCurve=kCACornerCurveCircular;
+        layer.masksToBounds=YES;
+        layer.hidden=NO;
+    }
+}
+
+/* Reuse all three effects through resize AND final-raster preparation.
+ * Nine-slice only the central region, not the entire bitmap: straight rim
+ * thickness and shadow falloff no longer pulse with the animation scale. */
+- (void)c18RetargetRaster:(C18GlassSpec)s {
+    C18GlassSpec old=_installedSpec;
+    CGPoint origin=self.bounds.origin;
+    CGRect body=CGRectMake(origin.x+C18BodyInset,origin.y+C18BodyInset,
+                          s.width-2*C18BodyInset,s.height-2*C18BodyInset);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _material.frame=body;
+    _material.layer.cornerRadius=MAX(s.radius-C18BodyInset,0);
+    _material.layer.cornerCurve=kCACornerCurveCircular;
+    _material.hidden=NO;
+    [self c18LayoutTints:body radius:_material.layer.cornerRadius];
+    double x=C18GlassStretchInset(old.width,old.radius,C18EdgeMargin,old.scale);
+    double y=C18GlassStretchInset(old.height,old.radius,C18EdgeMargin,old.scale);
+    _shadeLayer.contentsCenter=_glowLayer.contentsCenter=CGRectMake(x,y,1-2*x,1-2*y);
+    CGRect edges=CGRectMake(origin.x-C18EdgeMargin,origin.y-C18EdgeMargin,
+                           s.width+2*C18EdgeMargin,s.height+2*C18EdgeMargin);
+    _shadeLayer.frame=_glowLayer.frame=edges;
+    x=C18GlassStretchInset(old.width,old.radius,C18ShadowMargin,old.shadowScale);
+    y=C18GlassStretchInset(old.height,old.radius,C18ShadowMargin,old.shadowScale);
+    _shadowLayer.contentsCenter=CGRectMake(x,y,1-2*x,1-2*y);
+    _shadowLayer.frame=CGRectMake(origin.x-C18ShadowMargin,origin.y-C18ShadowMargin,
+                                  s.width+2*C18ShadowMargin,s.height+2*C18ShadowMargin);
+    _resizeRim.hidden=_resizeShadow.hidden=YES;
+    _shadowLayer.hidden=_shadeLayer.hidden=_glowLayer.hidden=NO;
+    [CATransaction commit];
+}
+
+/* First-ever mount only: preserve native fallback until a raster is ready. */
 - (void)c18Preview:(C18GlassSpec)s {
     const CGRect outer=self.bounds;
     const CGRect body=CGRectMake(outer.origin.x+C18BodyInset,outer.origin.y+C18BodyInset,
@@ -602,16 +625,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     _material.layer.cornerRadius=innerRadius;
     _material.layer.cornerCurve=kCACornerCurveCircular;
     _material.hidden=NO;
-    _tintLayer.frame=body;
-    _tintLayer.cornerRadius=innerRadius;
-    _tintLayer.cornerCurve=kCACornerCurveCircular;
-    _tintLayer.masksToBounds=YES;
-    _tintLayer.hidden=NO;
-    _neutralTintLayer.frame=body;
-    _neutralTintLayer.cornerRadius=innerRadius;
-    _neutralTintLayer.cornerCurve=kCACornerCurveCircular;
-    _neutralTintLayer.masksToBounds=YES;
-    _neutralTintLayer.hidden=NO;
+    [self c18LayoutTints:body radius:innerRadius];
     _shadowLayer.hidden=_shadeLayer.hidden=_glowLayer.hidden=YES;
     _resizeShadow.frame=self.layer.bounds;
     _resizeRim.frame=self.layer.bounds;
@@ -713,21 +727,14 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     _material.frame = body;
     _material.layer.cornerRadius = MAX(s.radius - C18BodyInset, 0);
     _material.layer.cornerCurve = kCACornerCurveCircular;
-    _tintLayer.frame=body;
-    _tintLayer.cornerRadius=_material.layer.cornerRadius;
-    _tintLayer.cornerCurve=kCACornerCurveCircular;
-    _tintLayer.masksToBounds=YES;
-    _tintLayer.hidden=NO;
-    _neutralTintLayer.frame=body;
-    _neutralTintLayer.cornerRadius=_material.layer.cornerRadius;
-    _neutralTintLayer.cornerCurve=kCACornerCurveCircular;
-    _neutralTintLayer.masksToBounds=YES;
-    _neutralTintLayer.hidden=NO;
+    [self c18LayoutTints:body radius:_material.layer.cornerRadius];
     /* No stretching: frames are the exact raster pixel dimensions / scale. */
     const CGRect edges = CGRectMake(origin.x - C18EdgeMargin, origin.y - C18EdgeMargin,
                                      s.edgeWidth / s.scale, s.edgeHeight / s.scale);
     _shadeLayer.frame = edges;
     _glowLayer.frame = edges;
+    _shadeLayer.contentsCenter = _glowLayer.contentsCenter = CGRectMake(0,0,1,1);
+    _shadowLayer.contentsCenter = CGRectMake(0,0,1,1);
     _shadeLayer.contentsScale = _glowLayer.contentsScale = s.scale;
     _shadeLayer.contents = (__bridge id)raster->shade;
     _glowLayer.contents = (__bridge id)raster->glow;

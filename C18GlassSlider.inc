@@ -42,6 +42,7 @@ static BOOL C18SliderOnTrack(UIView *v, UIView *slider, UIView *fill, UIView *gl
 @property(nonatomic,weak) C18GlassBinding *binding;
 @property(nonatomic,weak) C18SliderColorLease *colorLease;
 @property(nonatomic) BOOL followingGeometry;
+@property(nonatomic) NSUInteger settledFrames;
 @end
 @implementation C18SliderSelection
 @end
@@ -56,8 +57,8 @@ static void C18SliderStopObserving(void) {
     [c18SliderLink invalidate]; c18SliderLink=nil;
     for (UIView *slider in c18SliderAnimating.allObjects) {
         C18SliderSelection *selection=objc_getAssociatedObject(slider,&c18SliderSelectionKey);
+        C18SliderAlignLayer(slider,selection,NO);
         if (selection.followingGeometry) {
-            C18SliderAlignLayer(slider,selection,NO);
             [selection.binding.glass endTransitionGeometry];
             selection.followingGeometry=NO;
         }
@@ -80,9 +81,12 @@ static void C18SliderAlignLayer(UIView *slider, C18SliderSelection *selection, B
             selection.followingGeometry=YES;
             [glass followTransitionBounds:layer.bounds radius:radius];
         }
-    } else {
-        if (!CGRectEqualToRect(glass.bounds,layer.bounds)) glass.bounds=layer.bounds;
-        glass.glassCornerRadius=radius;
+    } else if (selection.followingGeometry || !CGRectEqualToRect(glass.bounds,layer.bounds) ||
+               fabs(glass.glassCornerRadius-radius)>=0.01 || !glass.ready) {
+        // Commit final bounds and radius in a single geometry handoff, not
+        // two setters that can start independent intermediate raster requests.
+        [glass followTransitionBounds:layer.bounds radius:radius];
+        [glass endTransitionGeometry];
     }
     if (!binding.inside && glass.superview==anchor.superview) {
         glass.layer.anchorPoint=layer.anchorPoint;
@@ -106,12 +110,19 @@ static void C18SliderAlignLayer(UIView *slider, C18SliderSelection *selection, B
     for (UIView *slider in c18SliderAnimating.allObjects) {
         C18SliderSelection *selection=objc_getAssociatedObject(slider,&c18SliderSelectionKey);
         UIView *anchor=selection.binding.anchor;
-        if (!slider.window || ![slider isDescendantOfView:root] || !anchor || !anchor.layer.animationKeys.count) {
-            if (selection.followingGeometry) {
-                C18SliderAlignLayer(slider,selection,NO);
-                [selection.binding.glass endTransitionGeometry];
-                selection.followingGeometry=NO;
-            }
+        if (!slider.window || ![slider isDescendantOfView:root] || !anchor) {
+            C18SliderAlignLayer(slider,selection,NO);
+            [selection.binding.glass endTransitionGeometry];
+            selection.followingGeometry=NO;
+            [c18SliderAnimating removeObject:slider];
+            continue;
+        }
+        BOOL moving=anchor.layer.animationKeys.count>0 || C18GlassLayerInFlight(anchor.layer);
+        selection.settledFrames=C18GlassSettledFrames((unsigned)selection.settledFrames,YES,moving);
+        if (selection.settledFrames>=2) {
+            C18SliderAlignLayer(slider,selection,NO);
+            [selection.binding.glass endTransitionGeometry];
+            selection.followingGeometry=NO;
             [c18SliderAnimating removeObject:slider];
             continue;
         }
@@ -131,13 +142,15 @@ static void C18SliderSyncGeometry(UIView *slider) {
     NSUInteger generation=C18FivePresentationGeneration();
     if (!generation) return;
     [CATransaction begin]; [CATransaction setDisableActions:YES];
-    BOOL animating=anchor.layer.animationKeys.count>0;
+    BOOL animating=anchor.layer.animationKeys.count>0 || C18GlassLayerInFlight(anchor.layer) ||
+        [c18SliderAnimating containsObject:slider];
     if (animating) {
         if (c18SliderLink && c18SliderGeneration!=generation) C18SliderStopObserving();
         if (!c18SliderAnimating) c18SliderAnimating=[NSHashTable weakObjectsHashTable];
+        if (![c18SliderAnimating containsObject:slider]) selection.settledFrames=0;
         [c18SliderAnimating addObject:slider];
         c18SliderGeneration=generation;
-        c18SliderDeadline=CACurrentMediaTime()+0.6;
+        c18SliderDeadline=CACurrentMediaTime()+3.0;
         if (!c18SliderLink) {
             c18SliderLink=[CADisplayLink displayLinkWithTarget:[C18SliderSpringObserver new] selector:@selector(tick:)];
             [c18SliderLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];

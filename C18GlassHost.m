@@ -1,5 +1,6 @@
 #import "C18GlassHost.h"
 #import "C18GlassView.h"
+#import "C18GlassMath.h"
 #import "C18HookRuntime.h"
 #import "C18Five.h"
 #import <QuartzCore/QuartzCore.h>
@@ -49,6 +50,17 @@ static BOOL C18GlassFiniteRect(CGRect r) {
     return isfinite(r.origin.x) && isfinite(r.origin.y) && isfinite(r.size.width) &&
            isfinite(r.size.height) && r.size.width >= 2 && r.size.height >= 2;
 }
+// A removed animation key is not sufficient: the compositor may still
+// expose its final presentation sample. Wait for geometry to reach the model.
+static BOOL C18GlassLayerInFlight(CALayer *layer) {
+    CALayer *p=layer.presentationLayer;
+    if (!p) return NO;
+    return !CGRectEqualToRect(p.bounds,layer.bounds) ||
+        !CGPointEqualToPoint(p.position,layer.position) ||
+        !CGPointEqualToPoint(p.anchorPoint,layer.anchorPoint) ||
+        !CATransform3DEqualToTransform(p.transform,layer.transform) ||
+        fabs(p.cornerRadius-layer.cornerRadius)>0.01;
+}
 static BOOL C18GlassIs(id view, const char *name) {
     Class c=objc_getClass(name);
     return c && [view isKindOfClass:c];
@@ -77,6 +89,8 @@ static __weak UIView *C18MediaClosing;
 static CADisplayLink *C18MediaLink;
 static NSUInteger C18MediaGeneration;
 static CFTimeInterval C18MediaDeadline;
+static BOOL C18MediaFinishing;
+static NSUInteger C18MediaSettledFrames;
 static void C18MediaStop(void);
 static void C18GlassQueueRefresh(void);
 static void C18SliderStopObserving(void);
@@ -263,7 +277,7 @@ static void C18GlassBind(UIView *anchor, UIView *module, BOOL replace, BOOL insi
     b.glass.glassContinuousCorners=[anchor.layer.cornerCurve isEqualToString:kCACornerCurveContinuous];
     // Never commit final model position/bounds on top of a live presentation sample.
     if (C18MediaAlign(b)) { C18GlassApplyVisibility(b); return; }
-    if (b.sliderTrack && !CGRectIsEmpty(b.glass.bounds) && anchor.layer.animationKeys.count) { C18GlassApplyVisibility(b); return; }
+    if (b.sliderTrack && !CGRectIsEmpty(b.glass.bounds) && (anchor.layer.animationKeys.count || C18GlassLayerInFlight(anchor.layer))) { C18GlassApplyVisibility(b); return; }
     // Match the real affine geometry, not the bounding box after rotation;
     // a vertical slider may be hosted inside a rotated native rotor.
     if (inside) {
@@ -573,9 +587,18 @@ static BOOL C18MediaAlign(C18GlassBinding *binding) {
 static void C18MediaStop(void) {
     UIView *anchor=C18GlassIvar(C18MediaClosing,"_material");
     C18GlassBinding *binding=anchor ? objc_getAssociatedObject(anchor,&bindingKey) : nil;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    if (binding && binding.glass.superview==anchor.superview && C18GlassFiniteRect(anchor.bounds)) {
+        binding.glass.layer.anchorPoint=anchor.layer.anchorPoint;
+        binding.glass.layer.position=anchor.layer.position;
+        binding.glass.layer.transform=anchor.layer.transform;
+        [binding.glass followTransitionBounds:anchor.bounds radius:anchor.layer.cornerRadius];
+    }
     C18MediaClosing=nil;
+    C18MediaFinishing=NO; C18MediaSettledFrames=0;
     [C18MediaLink invalidate]; C18MediaLink=nil;
     [binding.glass endTransitionGeometry];
+    [CATransaction commit];
 }
 @interface C18MediaFrameObserver : NSObject
 - (void)tick:(CADisplayLink *)link;
@@ -592,7 +615,10 @@ static void C18MediaStop(void) {
     if (!binding) return;
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     C18MediaAlign(binding);
+    C18MediaSettledFrames=C18GlassSettledFrames((unsigned)C18MediaSettledFrames,
+                                               C18MediaFinishing,C18GlassLayerInFlight(anchor.layer));
     [CATransaction commit];
+    if (C18MediaSettledFrames>=2) { C18MediaStop(); C18GlassRefreshLive(); }
 }
 @end
 static void C18GlassCollapse(id shell,SEL cmd) {
@@ -602,7 +628,8 @@ static void C18GlassCollapse(id shell,SEL cmd) {
         if (C18GlassIs(media,"C18NowPlayingView")) {
             C18MediaClosing=media;
             C18MediaGeneration=C18FivePresentationGeneration();
-            C18MediaDeadline=CACurrentMediaTime()+1.2;
+            C18MediaDeadline=CACurrentMediaTime()+3.0;
+            C18MediaFinishing=NO; C18MediaSettledFrames=0;
             C18MediaLink=[CADisplayLink displayLinkWithTarget:[C18MediaFrameObserver new] selector:@selector(tick:)];
             [C18MediaLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
         }
@@ -620,7 +647,11 @@ static void C18GlassFinish(id shell,SEL cmd,id module,BOOL animated) {
     // NowPlaying's layout hook can change _material after the shell animation
     // completes; stopping before these calls leaves the overlay on stale bounds.
     if ([module isKindOfClass:UIView.class]) [(UIView *)module layoutIfNeeded];
-    if (C18MediaClosing==content && C18MediaLink) C18MediaStop();
+    if (C18MediaClosing==content && C18MediaLink) {
+        C18MediaFinishing=YES;
+        C18MediaSettledFrames=0;
+        C18MediaDeadline=CACurrentMediaTime()+3.0;
+    }
     finishingCollapse=YES;
     @try { C18GlassRefreshModules(shell); } @finally { finishingCollapse=NO; }
     C18GlassQueueRefresh();

@@ -46,6 +46,31 @@ int main(void){
   assert(a>=0 && a<=1 && near(a+C18GlassRimCoverage(-d,nx,ny),1));
   cases++;
  }
+ // A 1.5-second spring must not finish at the old 0.6-second deadline.
+ unsigned settled=0;
+ for(int frame=0;frame<180;frame++){
+  settled=C18GlassSettledFrames(settled,1,1); assert(settled==0);
+ }
+ settled=C18GlassSettledFrames(settled,1,0); assert(settled==1);
+ settled=C18GlassSettledFrames(settled,1,1); assert(settled==0);
+ settled=C18GlassSettledFrames(0,0,0); assert(settled==0);
+ settled=C18GlassSettledFrames(settled,1,0); assert(settled==1);
+ settled=C18GlassSettledFrames(settled,1,0); assert(settled==2);
+ assert(C18GlassSettledFrames(2,1,0)==2);
+ for(int size=2;size<=1024;size+=7)for(int sc=1;sc<=3;sc++){
+  for(int margin=2;margin<=17;margin+=15){
+   double cap=C18GlassStretchInset(size,size/2.0,margin,sc);
+   assert(isfinite(cap) && cap>=0 && cap<0.5);
+   double total=size+2*margin;
+   assert((1-2*cap)*total*sc>=1-1e-8);
+   cases++;
+  }
+ }
+ assert(C18GlassStretchInset(NAN,10,2,3)==0);
+ assert(C18GlassStretchInset(60,30,2,0)==0);
+ // Capsule stretch keeps each end cap and rim at its source thickness.
+ double cap=C18GlassStretchInset(200,30,2,3);
+ assert(near(cap*204,32));
  printf("GLASS_GEOMETRY_OK %u cases\n",cases);
 }
 '''
@@ -117,3 +142,25 @@ assert 'C18GlassSuppressSurface' in host and 'p.clipsToBounds=NO' in host
 print('ALL_MODULES_EDGE_FLASH_AND_TINT_OK')
 
 assert '1.30 * pow(ny2, 0.8)' in renderer
+assert 'colorWithRed:0.46 green:0.44 blue:0.41 alpha:0.15' in renderer
+assert '@[_tintLayer,_neutralTintLayer,_warmTintLayer]' in renderer
+assert '_warmTintLayer.hidden=YES' in renderer
+refresh=renderer.split('- (void)c18RefreshGeometry {',1)[1].split('- (void)c18LayoutTints:',1)[0]
+assert 'if (_installedRaster) [self c18RetargetRaster:spec]' in refresh
+assert 'if (!sameGeometry) [self c18Preview:spec]' not in refresh
+retarget=renderer.split('- (void)c18RetargetRaster:(C18GlassSpec)s {',1)[1].split('- (void)c18Preview:',1)[0]
+assert 'C18GlassStretchInset' in retarget and 'contentsCenter' in retarget
+assert '_shadowLayer.hidden=_shadeLayer.hidden=_glowLayer.hidden=NO' in retarget
+end=renderer.split('- (void)endTransitionGeometry {',1)[1].split('- (void)setBounds:',1)[0]
+assert '[self c18ScheduleImmediate:YES]' in end
+assert renderer.count('[self c18LayoutTints:body radius:')==3
+print('TRANSITION_FINAL_HANDOFF_NINESLICE_WARM_TINT_OK (source + geometry, not device)')
+finish=host.split('static void C18GlassFinish(',1)[1].split('static void C18GlassEditing',1)[0]
+assert 'C18MediaStop();' not in finish and 'C18MediaFinishing=YES' in finish
+assert 'C18MediaSettledFrames>=2' in host
+assert 'C18GlassSettledFrames' in host and 'C18GlassSettledFrames' in slider
+assert 'CACurrentMediaTime()+0.6' not in slider
+assert 'anchor.layer.animationKeys.count>0 || C18GlassLayerInFlight(anchor.layer)' in slider
+stop=slider.split('static void C18SliderStopObserving(void) {',1)[1].split('static void C18SliderAlignLayer(',1)[0]
+assert stop.index('C18SliderAlignLayer(slider,selection,NO)') < stop.index('if (selection.followingGeometry)')
+print('MEDIA_SLIDER_SETTLED_HANDOFF_OK (production helper execution + source guards)')

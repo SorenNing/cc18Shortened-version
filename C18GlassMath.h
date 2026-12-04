@@ -76,4 +76,20 @@ static inline double C18GlassRasterScale(double width, double height, double mar
     return fmin(preferred,fmin((sideLimit-8)/fmax(w,h),sqrt((pixelLimit-8192)/(w*h))));
 }
 
+/* Two compositor samples are required after native completion. */
+static inline unsigned C18GlassSettledFrames(unsigned frames, int eligible, int moving) {
+    return eligible && !moving ? (frames<2 ? frames+1 : 2) : 0;
+}
+
+/* Normalized cap inset: preserve corner and falloff pixels when a cached
+ * raster is retargeted. Always leave at least one source pixel stretchable. */
+static inline double C18GlassStretchInset(double extent, double radius,
+                                         double margin, double scale) {
+    if (!isfinite(extent) || !isfinite(radius) || !isfinite(margin) ||
+        !isfinite(scale) || extent<=0 || margin<0 || scale<=0) return 0;
+    double total=extent+2*margin;
+    double cap=fmax(fmax(radius,0),54/scale)+margin;
+    return C18GlassClamp(fmin(cap,(total-1/scale)*0.5)/total,0,0.5);
+}
+
 #endif
