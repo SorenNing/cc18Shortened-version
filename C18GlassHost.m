@@ -36,7 +36,11 @@ static Class materialClass;
 @property(nonatomic, strong) C18GlassView *glass;
 @property(nonatomic, strong) CALayer *blank;
 @property(nonatomic, strong) CALayer *originalMask;
+@property(nonatomic, strong) CAAnimation *nativeOpacityAnimation;
+@property(nonatomic, weak) UIView *shellRoot;
+@property(nonatomic) BOOL ownsMask;
 @property(nonatomic) BOOL replace;
+@property(nonatomic) BOOL inside;
 @end
 
 static BOOL C18GlassFiniteRect(CGRect r) {
@@ -55,19 +59,20 @@ static id C18GlassIvar(id object, const char *name) {
 }
 static BOOL C18GlassVisibleInModule(UIView *view, UIView *module) {
     if (!view.window || !module.window || view.window!=module.window) return NO;
-    BOOL inside=NO;
     for (UIView *v=view; v; v=v.superview) {
-        if (v.hidden || v.alpha<=0.01) return NO;
-        if (v==module) inside=YES;
-        if (v==view.window) return inside;
+        if (v==module) return YES;
+        if (v==view.window) return NO;
     }
     return NO;
 }
 static BOOL C18GlassIsMaterial(id view) {
     return materialClass && [view isKindOfClass:materialClass];
 }
+static CGFloat C18GlassNativeRadius(UIView *view);
 static void C18GlassRestoreMask(C18GlassBinding *b) {
-    if (b.blank && b.anchor.layer.mask==b.blank) b.anchor.layer.mask=b.originalMask;
+    if (b.ownsMask && b.blank && b.anchor.layer.mask==b.blank)
+        b.anchor.layer.mask=b.originalMask;
+    b.ownsMask=NO;
     b.originalMask=nil;
 }
 static void C18GlassDetach(C18GlassBinding *b) {
@@ -80,21 +85,35 @@ static void C18GlassDetach(C18GlassBinding *b) {
 }
 static void C18GlassApplyVisibility(C18GlassBinding *b) {
     UIView *a=b.anchor;
-    if (!a || !b.module || !b.glass.superview || a.window!=b.glass.window ||
-        !C18FiveIsPresented() || !b.glass.ready || !C18GlassVisibleInModule(a,b.module) ||
-        (b.replace && (a.superview!=b.glass.superview || a.alpha<0.999))) {
+    if (!a || !b.module || !b.glass.superview) return;
+    if (!b.glass.ready) {
         C18GlassRestoreMask(b);
         b.glass.hidden=YES;
         return;
     }
-    // Touch only a verified, dedicated background. Preserve any pre-existing
-    // mask, and never restore over a mask installed later by native code.
-    if (b.replace && (!b.blank || a.layer.mask!=b.blank)) {
+    // Do not hand a material back during transient native alpha/hidden values.
+    // Reapply only our own mask and never overwrite a native replacement mask.
+    if (b.replace && b.glass.ready && (!b.blank || a.layer.mask!=b.blank)) {
+        if (a.layer.mask && a.layer.mask!=b.blank) { b.glass.hidden=YES; return; }
         b.originalMask=a.layer.mask;
-        if (!b.blank) b.blank=[CALayer layer]; // zero extent, no contents
+        if (!b.blank) b.blank=[CALayer layer];
+        b.blank.bounds=CGRectZero;
+        b.blank.contents=nil;
         a.layer.mask=b.blank;
+        b.ownsMask=(a.layer.mask==b.blank);
     }
-    if (b.glass.hidden) b.glass.hidden=NO;
+    b.glass.hidden=a.hidden || !b.glass.ready;
+    if (b.glass.layer.opacity!=a.layer.opacity) b.glass.layer.opacity=a.layer.opacity;
+    CAAnimation *animation=[a.layer animationForKey:@"opacity"];
+    if (animation && animation!=b.nativeOpacityAnimation) {
+        CAAnimation *copy=[animation copy];
+        copy.delegate=nil;
+        [b.glass.layer addAnimation:copy forKey:@"c18.native.opacity"];
+        b.nativeOpacityAnimation=animation;
+    } else if (!animation && b.nativeOpacityAnimation) {
+        [b.glass.layer removeAnimationForKey:@"c18.native.opacity"];
+        b.nativeOpacityAnimation=nil;
+    }
 }
 @implementation C18GlassBinding
 - (void)dealloc {
@@ -109,14 +128,14 @@ static void C18GlassBind(UIView *anchor, UIView *module, BOOL replace, BOOL insi
     UIView *parent=inside ? anchor : anchor.superview;
     if (!parent || (!inside && !CATransform3DIsAffine(anchor.layer.transform))) return;
     C18GlassBinding *b=objc_getAssociatedObject(anchor,&bindingKey);
-    if (b && (b.glass.superview!=parent || b.replace!=replace || b.module!=module)) {
-        C18GlassDetach(b);
-        b=nil;
+    if (b && (b.replace!=replace || b.module!=module || b.inside!=inside)) {
+        C18GlassRestoreMask(b);
+        b.replace=replace; b.module=module; b.inside=inside;
     }
     [seen addObject:anchor];
     if (!b) {
         b=[C18GlassBinding new];
-        b.anchor=anchor; b.module=module; b.replace=replace;
+        b.anchor=anchor; b.module=module; b.replace=replace; b.inside=inside;
         b.glass=[[C18GlassView alloc] initWithFrame:CGRectZero];
         b.glass.hidden=YES;
         b.glass.accessibilityElementsHidden=YES;
@@ -131,6 +150,10 @@ static void C18GlassBind(UIView *anchor, UIView *module, BOOL replace, BOOL insi
         objc_setAssociatedObject(anchor,&bindingKey,b,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (!bindings) bindings=[NSHashTable weakObjectsHashTable];
         [bindings addObject:b];
+        if (inside) [parent insertSubview:b.glass atIndex:0];
+        else [parent insertSubview:b.glass aboveSubview:anchor];
+    } else if (b.glass.superview!=parent) {
+        // Reparent the existing view, don't tear down its raster/cache/binding.
         if (inside) [parent insertSubview:b.glass atIndex:0];
         else [parent insertSubview:b.glass aboveSubview:anchor];
     } else if (!inside) {
@@ -150,7 +173,12 @@ static void C18GlassBind(UIView *anchor, UIView *module, BOOL replace, BOOL insi
         if (!CGPointEqualToPoint(b.glass.layer.position,anchor.layer.position)) b.glass.layer.position=anchor.layer.position;
         if (b.glass.layer.zPosition!=anchor.layer.zPosition) b.glass.layer.zPosition=anchor.layer.zPosition;
     }
-    b.glass.glassCornerRadius=corner;
+    b.shellRoot=C18GlassIvar(C18FiveLiveShell(),"_root");
+    b.inside=inside;
+    CGFloat nativeRadius=corner;
+    if (nativeRadius<=0) nativeRadius=C18GlassNativeRadius(anchor);
+    b.glass.glassCornerRadius=nativeRadius;
+    b.glass.glassContinuousCorners=[anchor.layer.cornerCurve isEqualToString:kCACornerCurveContinuous];
     C18GlassApplyVisibility(b);
 }
 
@@ -164,18 +192,39 @@ static BOOL C18GlassSliderView(id view) {
         C18GlassIs(view,"CCUISteppedSliderView") || C18GlassIs(view,"MediaControlsVolumeSliderView");
 }
 static CGFloat C18GlassNativeRadius(UIView *view) {
-    CGFloat r=view.layer.cornerRadius;
+    if (view.layer.cornerRadius>0) return view.layer.cornerRadius;
     SEL selector=sel_registerName("_cornerRadius");
-    if (r<=0 && C18GlassIs(view,"C18ModuleView") && C18HookCanInstall(object_getClass(view),selector,"d",@[]))
-        r=((CGFloat(*)(id,SEL))objc_msgSend)(view,selector);
-    return r;
+    for (UIView *owner=view.superview; owner; owner=owner.superview) {
+        if (!C18GlassIs(owner,"C18ModuleView")) continue;
+        if (C18HookCanInstall(object_getClass(owner),selector,"d",@[])) {
+            CGFloat radius=((CGFloat(*)(id,SEL))objc_msgSend)(owner,selector);
+            if (isfinite(radius) && radius>=0) return radius;
+        }
+        break;
+    }
+    return 0;
+}
+static BOOL C18GlassDedicatedMaterial(UIView *view) {
+    if (!C18GlassIsMaterial(view) || view.gestureRecognizers.count || view.isAccessibilityElement) return NO;
+    NSMutableArray<UIView *> *todo=[view.subviews mutableCopy];
+    NSUInteger budget=64;
+    while (todo.count) {
+        if (!budget--) return NO;
+        UIView *child=todo.lastObject; [todo removeLastObject];
+        if ([child isKindOfClass:UIControl.class] || [child isKindOfClass:UILabel.class] ||
+            [child isKindOfClass:UIImageView.class] || child.isAccessibilityElement ||
+            child.gestureRecognizers.count || child.interactions.count) return NO;
+        [todo addObjectsFromArray:child.subviews];
+    }
+    return YES;
 }
 static UIView *C18GlassExplicitSurface(UIView *view) {
     for (NSUInteger i=0;i<sizeof(targets)/sizeof(*targets);i++) {
         if (!targets[i].ivar || !targetClasses[i] || ![view isKindOfClass:targetClasses[i]]) continue;
         id leaf=C18GlassIvar(view,targets[i].ivar);
         if (![leaf isKindOfClass:UIView.class] || ![leaf isDescendantOfView:view]) continue;
-        if (targets[i].material && !C18GlassIsMaterial(leaf)) continue;
+        if (C18GlassIsMaterial(leaf)) { if (!C18GlassDedicatedMaterial(leaf)) continue; }
+        else if (targets[i].material || [leaf class]!=UIView.class || [leaf subviews].count || [leaf gestureRecognizers].count || [leaf isAccessibilityElement]) continue;
         return leaf;
     }
     return nil;
@@ -198,7 +247,11 @@ static void C18GlassWalk(UIView *view, UIView *scope, BOOL slider,
     slider = slider || currentSlider || C18GlassIs(view,"C18BrightnessView") || C18GlassIs(view,"C18VolumeView");
     UIView *leaf=C18GlassExplicitSurface(view);
     if (leaf) C18GlassBind(leaf,scope,YES,NO,leaf.layer.cornerRadius,seen);
-    if (slider && C18GlassSliderMaterial(view)) {
+    else if (!slider && C18GlassDedicatedMaterial(view)) {
+        C18GlassBind(view,scope,YES,NO,view.layer.cornerRadius,seen);
+        return;
+    }
+    if (slider && C18GlassSliderView(view.superview) && C18GlassSliderMaterial(view) && C18GlassDedicatedMaterial(view)) {
         C18GlassBind(view,scope,YES,NO,view.layer.cornerRadius,seen);
         return;
     }
@@ -207,7 +260,7 @@ static void C18GlassWalk(UIView *view, UIView *scope, BOOL slider,
         // the CC18 replacement group. Only a dedicated, full-size material is
         // eligible; never the valueIndicatorClippingView or glyph container.
         UIView *background=C18FiveObject(view,sel_registerName("backgroundView"));
-        if (C18GlassIsMaterial(background) && background.superview==view &&
+        if (C18GlassDedicatedMaterial(background) && background.superview==view &&
             C18GlassCoveringSurface(background,view)) {
             C18GlassBind(background,scope,YES,NO,background.layer.cornerRadius,seen);
         }
@@ -216,40 +269,6 @@ static void C18GlassWalk(UIView *view, UIView *scope, BOOL slider,
         if (child==leaf) continue;
         C18GlassWalk(child,scope,slider,seen,depth+1,budget);
     }
-    if (currentSlider) {
-        // Last resort for a native slider without an exposed pure background:
-        // add a noninteractive backing under its contents, without suppressing
-        // any unknown native view or interfering with its fill or gesture.
-        BOOL found=NO;
-        for (UIView *anchor in seen) {
-            if (anchor!=view && [anchor isDescendantOfView:view]) { found=YES; break; }
-        }
-        if (!found) {
-            CGFloat r=view.layer.cornerRadius;
-            if (r<=0) r=fmin(view.bounds.size.width,view.bounds.size.height)/2;
-            C18GlassBind(view,scope,NO,YES,r,seen);
-        }
-    }
-}
-
-static BOOL C18GlassHasCoveringBinding(UIView *host, NSSet<UIView *> *seen) {
-    for (UIView *anchor in seen) {
-        if ((anchor==host || [anchor isDescendantOfView:host]) &&
-            C18GlassCoveringSurface(anchor,host)) return YES;
-    }
-    return NO;
-}
-
-// An unambiguous, dedicated backing must be first in the module, cover
-// the whole card, and have no interactive or sibling content inside it.
-static UIView *C18GlassPrimaryBacking(UIView *host) {
-    UIView *first=nil;
-    for (UIView *child in host.subviews) {
-        if (![child isKindOfClass:C18GlassView.class]) { first=child; break; }
-    }
-    if (!C18GlassIsMaterial(first) || first.userInteractionEnabled ||
-        !C18GlassVisibleInModule(first,host) || !C18GlassCoveringSurface(first,host)) return nil;
-    return first;
 }
 
 static BOOL refreshing;
@@ -259,6 +278,17 @@ void C18GlassRefreshModules(id shell) {
     id list=C18FiveObject(shell,sel_registerName("moduleViews"));
     if (![list isKindOfClass:NSArray.class]) return;
     refreshing=YES;
+    UIView *root=C18GlassIvar(shell,"_root");
+    UIView *full=C18GlassIvar(shell,"_background");
+    if ([root isKindOfClass:UIView.class] && C18GlassIsMaterial(full) && full.superview==root) {
+        static char tintKey;
+        CALayer *tint=objc_getAssociatedObject(full,&tintKey);
+        if (!tint) {
+            tint=[CALayer layer]; tint.backgroundColor=[UIColor colorWithWhite:0.40 alpha:0.14].CGColor;
+            [full.layer addSublayer:tint]; objc_setAssociatedObject(full,&tintKey,tint,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        tint.frame=full.bounds;
+    }
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     @try {
@@ -267,29 +297,33 @@ void C18GlassRefreshModules(id shell) {
         id expanded=C18GlassIvar(shell,"_expandedModule");
         if ([expanded isKindOfClass:UIView.class] && [modules indexOfObjectIdenticalTo:expanded]==NSNotFound)
             [modules addObject:expanded];
+        UIView *shellRoot=C18GlassIvar(shell,"_root");
+        const char *transient[]={"_dragView","_resizeView","_resizeFinishView"};
+        for (NSUInteger i=0;i<sizeof(transient)/sizeof(*transient);i++) {
+            id view=C18GlassIvar(shell,transient[i]);
+            if ([view isKindOfClass:UIView.class] && [modules indexOfObjectIdenticalTo:view]==NSNotFound)
+                [modules addObject:view];
+        }
         for (UIView *wrapper in modules) {
-            if (![wrapper isKindOfClass:UIView.class]) continue;
+            if (![wrapper isKindOfClass:UIView.class] || ![wrapper isDescendantOfView:shellRoot]) continue;
+            NSUInteger budget=4096;
+            C18GlassWalk(wrapper,wrapper,NO,seen,0,&budget);
+            // Expanded content can be reparented outside its module wrapper.
             UIView *content=C18FiveObject(wrapper,sel_registerName("contentView"));
-            if ([content isKindOfClass:UIView.class] && content.window) {
-                NSUInteger budget=2048;
-                C18GlassWalk(content,content,NO,seen,0,&budget);
-                if (!C18GlassHasCoveringBinding(content,seen) && C18GlassVisibleInModule(content,content)) {
-                    UIView *background=C18GlassPrimaryBacking(content);
-                    if (background)
-                        C18GlassBind(background,content,YES,NO,background.layer.cornerRadius,seen);
-                    else {
-                        // Keep unknown content intact; this is only a visual fallback.
-                        CGFloat radius=C18GlassNativeRadius(wrapper);
-                        C18GlassBind(content,content,NO,YES,radius,seen);
-                    }
-                }
-            } else {
-                UIView *leaf=C18GlassExplicitSurface(wrapper);
-                if (leaf) C18GlassBind(leaf,wrapper,YES,NO,leaf.layer.cornerRadius,seen);
+            if ([content isKindOfClass:UIView.class] && content.window &&
+                ![content isDescendantOfView:wrapper]) {
+                NSUInteger expandedBudget=2048;
+                C18GlassWalk(content,content,NO,seen,0,&expandedBudget);
             }
         }
         for (C18GlassBinding *b in bindings.allObjects) {
-            if (!b.anchor || ![seen containsObject:b.anchor]) C18GlassDetach(b);
+            if (!b.anchor) { C18GlassDetach(b); continue; }
+            if ([seen containsObject:b.anchor]) continue;
+            if (b.anchor.superview && b.shellRoot==shellRoot && [b.anchor isDescendantOfView:shellRoot]) {
+                C18GlassApplyVisibility(b);
+                continue;
+            }
+            C18GlassDetach(b);
         }
     } @finally {
         [CATransaction commit];
@@ -297,11 +331,14 @@ void C18GlassRefreshModules(id shell) {
     }
 }
 void C18GlassEndPresentation(void) {
-    if (!NSThread.isMainThread) return;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    for (C18GlassBinding *b in bindings.allObjects) C18GlassDetach(b);
-    [CATransaction commit];
+    // Called before native dismiss cleanup. Defer detach one main-queue turn;
+    // if a new presentation already began, keep the same live bindings.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (C18FiveIsPresented()) return;
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        for (C18GlassBinding *b in bindings.allObjects) C18GlassDetach(b);
+        [CATransaction commit];
+    });
 }
 static void C18GlassQueueRefresh(void) {
     if (!NSThread.isMainThread || pending || refreshing || !C18FiveIsPresented()) return;
@@ -324,22 +361,58 @@ C18_GLASS_LAYOUT(4) C18_GLASS_LAYOUT(5) C18_GLASS_LAYOUT(6) C18_GLASS_LAYOUT(7)
 C18_GLASS_LAYOUT(8) C18_GLASS_LAYOUT(9) C18_GLASS_LAYOUT(10) C18_GLASS_LAYOUT(11)
 C18_GLASS_LAYOUT(12) C18_GLASS_LAYOUT(13)
 #undef C18_GLASS_LAYOUT
+static void C18GlassRefreshLive(void) {
+    id shell=C18FiveLiveShell();
+    if (shell) C18GlassRefreshModules(shell);
+}
 static IMP relayoutOriginal, expandOriginal, collapseOriginal, finishOriginal;
+static IMP editingOriginal, resizeChangedOriginal, resizeFinishOriginal;
+static IMP dragFinishOriginal, dragPressOriginal;
+static IMP moduleSizeOriginal, moduleResizeContentOriginal;
 static void C18GlassRelayout(id shell,SEL cmd) {
     if (relayoutOriginal) ((void(*)(id,SEL))relayoutOriginal)(shell,cmd);
-    C18GlassQueueRefresh();
+    C18GlassRefreshLive();
 }
 static void C18GlassExpand(id shell,SEL cmd,id module) {
     if (expandOriginal) ((void(*)(id,SEL,id))expandOriginal)(shell,cmd,module);
-    C18GlassQueueRefresh();
+    C18GlassRefreshLive();
 }
 static void C18GlassCollapse(id shell,SEL cmd) {
     if (collapseOriginal) ((void(*)(id,SEL))collapseOriginal)(shell,cmd);
-    C18GlassQueueRefresh();
+    C18GlassRefreshLive();
 }
 static void C18GlassFinish(id shell,SEL cmd,id module,BOOL animated) {
     if (finishOriginal) ((void(*)(id,SEL,id,BOOL))finishOriginal)(shell,cmd,module,animated);
-    C18GlassQueueRefresh();
+    C18GlassRefreshLive();
+}
+static void C18GlassEditing(id shell,SEL cmd,BOOL value) {
+    if (editingOriginal) ((void(*)(id,SEL,BOOL))editingOriginal)(shell,cmd,value);
+    C18GlassRefreshModules(shell);
+}
+static void C18GlassResizeChanged(id shell,SEL cmd,id pan) {
+    if (resizeChangedOriginal) ((void(*)(id,SEL,id))resizeChangedOriginal)(shell,cmd,pan);
+    C18GlassRefreshModules(shell);
+}
+static void C18GlassResizeFinished(id shell,SEL cmd) {
+    if (resizeFinishOriginal) ((void(*)(id,SEL))resizeFinishOriginal)(shell,cmd);
+    C18GlassRefreshModules(shell);
+}
+static void C18GlassDragFinished(id shell,SEL cmd,id module,BOOL cancelled) {
+    if (dragFinishOriginal) ((void(*)(id,SEL,id,BOOL))dragFinishOriginal)(shell,cmd,module,cancelled);
+    C18GlassRefreshModules(shell);
+}
+static void C18GlassDragPress(id shell,SEL cmd,id module) {
+    C18GlassRefreshModules(shell);
+    if (dragPressOriginal) ((void(*)(id,SEL,id))dragPressOriginal)(shell,cmd,module);
+    C18GlassRefreshModules(shell);
+}
+static void C18GlassModuleSize(id view,SEL cmd,long long size) {
+    if (moduleSizeOriginal) ((void(*)(id,SEL,long long))moduleSizeOriginal)(view,cmd,size);
+    C18GlassRefreshLive();
+}
+static void C18GlassModuleResizeContent(id view,SEL cmd,CGSize size) {
+    if (moduleResizeContentOriginal) ((void(*)(id,SEL,CGSize))moduleResizeContentOriginal)(view,cmd,size);
+    C18GlassRefreshLive();
 }
 void C18GlassInstall(void) {
     if (!NSThread.isMainThread) return;
@@ -353,20 +426,35 @@ void C18GlassInstall(void) {
 #undef C18_PAIR
     _Static_assert(sizeof(hooks)/sizeof(*hooks)==sizeof(targets)/sizeof(*targets),"host/hook mismatch");
     Class shell=objc_getClass("C18Shell");
-    static BOOL shellInstalled[4];
-    const struct {const char *name; IMP hook; IMP *original;} lifecycle[]={
-        {"relayoutExpandedModule",(IMP)C18GlassRelayout,&relayoutOriginal},
-        {"expandModuleView:",(IMP)C18GlassExpand,&expandOriginal},
-        {"collapseExpandedModule",(IMP)C18GlassCollapse,&collapseOriginal},
-        {"_finishCollapse:animated:",(IMP)C18GlassFinish,&finishOriginal}
+    static BOOL shellInstalled[9];
+    const struct {const char *name; IMP hook; IMP *original; NSArray *types;} lifecycle[]={
+        {"relayoutExpandedModule",(IMP)C18GlassRelayout,&relayoutOriginal,@[]},
+        {"expandModuleView:",(IMP)C18GlassExpand,&expandOriginal,@[@"@"]},
+        {"collapseExpandedModule",(IMP)C18GlassCollapse,&collapseOriginal,@[]},
+        {"_finishCollapse:animated:",(IMP)C18GlassFinish,&finishOriginal,@[@"@",@"B"]},
+        {"setEditing:",(IMP)C18GlassEditing,&editingOriginal,@[@"B"]},
+        {"_resizeChanged:",(IMP)C18GlassResizeChanged,&resizeChangedOriginal,@[@"@"]},
+        {"_finishResize",(IMP)C18GlassResizeFinished,&resizeFinishOriginal,@[]},
+        {"_dragModuleEnded:cancelled:",(IMP)C18GlassDragFinished,&dragFinishOriginal,@[@"@",@"B"]},
+        {"handleModuleDragPress:",(IMP)C18GlassDragPress,&dragPressOriginal,@[@"@"]}
     };
-    for (NSUInteger i=0;i<4;i++) {
+    for (NSUInteger i=0;i<sizeof(lifecycle)/sizeof(*lifecycle);i++) {
         if (shellInstalled[i]) continue;
         SEL sel=sel_registerName(lifecycle[i].name);
-        NSArray *types=i==1 ? @[@"@"] : i==3 ? @[@"@",@"B"] : @[];
-        if (!C18HookCanInstall(shell,sel,"v",types)) continue;
+        if (!C18HookCanInstall(shell,sel,"v",lifecycle[i].types)) continue;
         shellInstalled[i]=YES;
         MSHookMessageEx(shell,sel,lifecycle[i].hook,lifecycle[i].original);
+    }
+    Class moduleClass=objc_getClass("C18ModuleView");
+    static BOOL moduleInstalled[2];
+    const struct {SEL sel; IMP hook; IMP *original; const char *ret; NSArray *types;} moduleHooks[]={
+        {sel_registerName("setSize:"),(IMP)C18GlassModuleSize,&moduleSizeOriginal,"v",@[@"q"]},
+        {sel_registerName("setResizeContentSize:"),(IMP)C18GlassModuleResizeContent,&moduleResizeContentOriginal,"v",@[@"{CGSize=dd}"]}
+    };
+    for (NSUInteger i=0;i<2;i++) {
+        if (moduleInstalled[i] || !C18HookCanInstall(moduleClass,moduleHooks[i].sel,moduleHooks[i].ret,moduleHooks[i].types)) continue;
+        moduleInstalled[i]=YES;
+        MSHookMessageEx(moduleClass,moduleHooks[i].sel,moduleHooks[i].hook,moduleHooks[i].original);
     }
     static BOOL installed[sizeof(targets)/sizeof(*targets)];
     for (NSUInteger i=0;i<sizeof(targets)/sizeof(*targets);i++) {

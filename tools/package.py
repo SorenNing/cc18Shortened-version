@@ -11,7 +11,9 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "1.0"
+BASELINE_VERSION = "1.0"
+VERSION = "1.0.1"
+CONTROL_VERSION_FIELD = re.compile(br"(?m)^Version:([^\r\n]*)")
 PACKAGE_ID = "com.ning.controlcenter18"
 LEGACY_PACKAGE_ID = "com.evgeniy558.controlcenter18"
 BASELINES = (
@@ -58,6 +60,12 @@ def archive(blob):
             content = tar.extractfile(info).read() if info.isfile() else None
             entries[name] = (copy.copy(info), content)
     return entries
+
+
+def control_version(metadata):
+    versions = CONTROL_VERSION_FIELD.findall(metadata)
+    assert len(versions) == 1, "Expected exactly one Version field"
+    return versions[0].strip()
 
 
 def replace_content(entries, name, content):
@@ -107,6 +115,16 @@ def serialize(entries, compressed=False):
             tar.addfile(info, io.BytesIO(content) if info.isfile() else None)
     raw = buf.getvalue()
     return gzip.compress(raw, compresslevel=9, mtime=0) if compressed else raw
+
+
+def serialize_release_control(entries):
+    """Write release metadata without changing the input control entries."""
+    metadata = entries["control"][1]
+    assert control_version(metadata) == BASELINE_VERSION.encode(), "Unexpected baseline Version"
+    release_entries = dict(entries)
+    metadata = CONTROL_VERSION_FIELD.sub(f"Version: {VERSION}".encode(), metadata)
+    replace_content(release_entries, "control", metadata)
+    return serialize(release_entries, compressed=True)
 
 
 def compress_data(raw):
@@ -219,11 +237,10 @@ def main():
         assert helper_info.uid == helper_info.gid == 0 and helper_info.mode == 0o4755
         assert helper_bytes == (ROOT / 'build/C18PowerHelper').read_bytes()
 
-        # Compute this only after all payload changes; preserve every other control byte.
+        # Compute Installed-Size only after all payload changes.
         old_control = control["control"][1]
         fields = dict(line.split(b":", 1) for line in old_control.splitlines()
                       if b":" in line and not line.startswith((b" ", b"\t")))
-        assert fields[b"Version"].strip() == VERSION.encode()
         assert fields[b"Architecture"].strip() == f"iphoneos-{arch}".encode()
         installed_size = (sum(len(content) for _, content in data.values()
                               if content is not None) + 1023) // 1024
@@ -247,7 +264,7 @@ def main():
         verify_sileo_icon(data,prefix,new_control)
         replace_content(control, "control", new_control)
         out = dist / f"{PACKAGE_ID}_{VERSION}_iphoneos-{arch}.deb"
-        write_deb(out, serialize(control, compressed=True), compress_data(serialize(data)))
+        write_deb(out, serialize_release_control(control), compress_data(serialize(data)))
         print(out.relative_to(ROOT), out.stat().st_size, hashlib.sha256(out.read_bytes()).hexdigest())
 
 

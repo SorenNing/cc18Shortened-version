@@ -1,12 +1,10 @@
-# CC18 八模块版 · 1.0
+# CC18 八模块版 · 1.0.1
 
 独立仓库 `SorenNing/cc18Shortened-version`，以软件源 1.0 的 79 文件快照为基线，不含已撤回的圆角滑块测试版。原核心仍由 `Vendor/baseline-*.deb` 提供。
 
 ## GlassPlatter 外观
 
-保留 GlassPlatter 的边缘发光、暗边和阴影；背景用 UIKit `UIBlurEffectStyleLight`，不加额外底色，不做折射。根据真实视图尺寸及原生圆角重算，不更改控件布局或触控。布局刷新包括尺寸、旋转滑杆、展开和收回；已就绪的玻璃在拖动中用矢量轮廓预览，稳定后重算精细边缘与阴影。大卡片限制位图分辨率，不缩放卡片本身。
-
-已识别的底材在玻璃就绪后才替换；未识别的控件不隐藏原内容，只尝试在内容后面加玻璃。这条回退路径可能被不透明内容盖住，不能视为已适配验证。几何自动测试不代表 UIKit 合成、全部模块和全部状态已经真机验证。
+保留玻璃亮边、暗边和投影的原绘制参数。模块底材使用 UIKit Light 加 12% 中性灰；全屏保留原生材质，仅叠 14% 中性灰。识别模块中的独立底材，包括第三方宿主；不再为未知内容或滑杆外层补整块底板。编辑、缩放和转场期间复用玻璃，先显示 Light，再更新精细边缘。具体 CC+ 模块覆盖及闪烁改善仍需真机验证。
 
 边缘与阴影移植自 [`ning682/GlassPlatter`](https://github.com/ning682/GlassPlatter)，改为适配 CC18 的多尺寸圆角矩形和有界位图缓存。许可和署名见 `GlassPlatter-LICENSE` 与 `GlassPlatter-NOTICE`。
 
@@ -62,7 +60,7 @@ python3 tools/test_power_root.py
 
 独立插件设置页和PreferenceLoader入口已从两个Vendor中物理删除。本次继续实际删除保存预设、导入预设、日志浏览与分享、文档选择器及其处理源码，原`C18SettingsActions.h/.m`不再存在。改为只含两个偏好读写方法的`C18EnableControl.h/.m`。不保留隐藏页、跳转入口或仅禁用的动作代码。
 
-原生App内访问、还原控制中心、控制中心引擎、四五键和八个保留模块不在删除范围。版本保持1.0，旧仓库不动。
+原生App内访问、还原控制中心、控制中心引擎、四五键和八个保留模块不在删除范围。本次包版本 1.0.1，原版基线不动。
 
 上一版用户反馈四项未显示并且设置App闪退。2026-11-21 20:50:52 的真实报告为NSRangeException：`-[__NSArrayM objectAtIndex:]: index 0 beyond bounds for empty array`，异常链包含系统`ControlCenterSettings`的`_identifierAtIndexPath:`（静态+0x36b0，调用objectAtIndex）及CCSupport的cell呈现。新增分组进入系统按模块行索引的路径，是需要移除的风险点。
 

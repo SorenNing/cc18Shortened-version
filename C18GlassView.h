@@ -20,6 +20,8 @@ API_AVAILABLE(ios(13.0))
  * Geometry is in points, independently of raster sampling resolution.
  */
 @property(nonatomic) CGFloat glassCornerRadius;
+/** Match the native continuous/circular contour. */
+@property(nonatomic) BOOL glassContinuousCorners;
 
 /** YES only after the Light material and decorative layers are installed.
  * After the initial raster, a vector preview follows active resizing.

@@ -32,8 +32,7 @@ def verify_retained_entries(entries,prefix):
   assert not any(name==base+bundle or name.startswith(base+bundle+'/') for bundle in removed),'removed module resource returned'
  return {'third_party_bundles':8,'removed_module_trees_absent':22,'frame_rate_helper_absent':True,'kept_helpers_present':True}
 def test():
- from package import BASELINES,deb_members,archive,VERSION
- assert VERSION=='1.0'
+ from package import BASELINES,deb_members,archive,control_version,serialize_release_control
  reports=[]
  for arch,prefix,digest in BASELINES:
   raw=(ROOT/f'Vendor/baseline-{arch}.deb').read_bytes();assert hashlib.sha256(raw).hexdigest()==digest
@@ -43,7 +42,13 @@ def test():
   for obsolete in ('C18ConnectivityFive.dylib','C18PowerMenu.dylib','C18PowerMenu.plist'):
    assert folder+obsolete not in data,'obsolete input provider retained'
   control=archive(next(v for k,v in members.items() if k.startswith('control.tar')))
-  assert b'Version: 1.0\n' in control['control'][1]
+  baseline_metadata=control['control'][1]
+  assert control_version(baseline_metadata)==b'1.0'
+  # Round-trip the exact control archive that the packager passes to write_deb.
+  release_metadata=archive(serialize_release_control(control))['control'][1]
+  assert control_version(release_metadata)==b'1.0.1'
+  assert control['control'][1]==baseline_metadata
+  assert (b'\n'+release_metadata).replace(b'\nVersion: 1.0.1\n',b'\nVersion: 1.0\n',1)==b'\n'+baseline_metadata
   for metadata in (prefix+'Library/ControlCenter/Bundles/CCSIM.bundle/Info.plist',):
    assert plistlib.loads(data[metadata][1])['CFBundleShortVersionString']=='1.0'
   # Poison the input with a removed module registration and ensure failure.

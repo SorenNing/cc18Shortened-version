@@ -408,7 +408,6 @@ static BOOL C18PresentationBatch(id batch,id state) {
 static void C18ShellBatchHook(id self,SEL cmd,id batch,id state) {
     if (!C18PresentationBatch(batch,state)) {if (oShellBatch) oShellBatch(self,cmd,batch,state);return;}
     if (!gConfigLoaded) C18ReloadConfig();
-    if (gMode!=5) {if (oShellBatch) oShellBatch(self,cmd,batch,state);return;}
     if (gC18LiveShell!=self || (!gC18Presenting && !gC18Presented)) {
         gC18PresentationGeneration++;gC18PreparingDepth=0;gC18DidPresentInFlight=NO;
     }
@@ -419,6 +418,7 @@ static void C18ShellBatchHook(id self,SEL cmd,id batch,id state) {
         // Existing graph is prepared BEFORE native animations/snapshots. If
         // empty, native reloadModules naturally calls our reload/layout hooks.
         C18PrepareShell(self);
+        C18GlassRefreshModules(self);
         if (oShellBatch) oShellBatch(self,cmd,batch,state);
         if (C18ShellSessionMatches(self,generation)) C18PrepareShell(self);
         completed=YES;

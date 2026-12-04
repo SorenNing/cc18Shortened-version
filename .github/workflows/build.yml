@@ -1,4 +1,4 @@
-name: Build CC18 1.0 GlassPlatter
+name: Build CC18 1.0.1 GlassPlatter
 on:
   workflow_dispatch:
 permissions:
@@ -10,7 +10,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check reviewed source
         run: python3 tools/check_source.py
-      - name: Verify eight physical modules and migration policy
+      - name: Verify eight physical modules, package versions and migration policy
         run: |
           python3 tools/retained_modules.py
           python3 tools/test_module_migration.py
@@ -81,10 +81,10 @@ jobs:
         run: python3 tools/verify_delivery.py
       - uses: actions/upload-artifact@v4
         with:
-          name: CC18-1.0-GlassPlatter-dual
+          name: CC18-1.0.1-GlassPlatter-dual
           path: |
-            dist/com.ning.controlcenter18_1.0_iphoneos-arm64.deb
-            dist/com.ning.controlcenter18_1.0_iphoneos-arm64e.deb
+            dist/com.ning.controlcenter18_1.0.1_iphoneos-arm64.deb
+            dist/com.ning.controlcenter18_1.0.1_iphoneos-arm64e.deb
             build/package-validation.json
             build/retained-seven-validation.json
           if-no-files-found: error

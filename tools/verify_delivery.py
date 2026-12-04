@@ -2,7 +2,7 @@
 """Verify final deb bytes, primary Mach-O architectures and macOS signatures."""
 import hashlib,json,platform,plistlib,struct,subprocess,tempfile
 from pathlib import Path
-from package import ROOT,VERSION,PACKAGE_ID,LEGACY_PACKAGE_ID,BASELINES,deb_members,archive
+from package import ROOT,VERSION,PACKAGE_ID,LEGACY_PACKAGE_ID,BASELINES,deb_members,archive,control_version
 from retained_modules import verify_retained_entries
 from test_settings import verify_settings_entries
 from sileo_icon import verify as verify_sileo_icon
@@ -22,7 +22,7 @@ def verify():
             metadata=control['control'][1]
             icon_report=verify_sileo_icon(data,prefix,metadata)
             assert f'Architecture: iphoneos-{arch}'.encode() in metadata
-            assert f'Version: {VERSION}'.encode() in metadata
+            assert control_version(metadata)==VERSION.encode()
             fields=dict(line.split(b':',1) for line in metadata.splitlines() if b':' in line)
             assert fields[b'Package'].strip()==PACKAGE_ID.encode()
             assert fields[b'Author'].strip()==fields[b'Maintainer'].strip()==b'Ning'
