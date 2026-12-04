@@ -2,6 +2,7 @@
 #import "C18GlassMath.h"
 #import <QuartzCore/QuartzCore.h>
 #import <dispatch/dispatch.h>
+#include <os/lock.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -14,8 +15,8 @@ static const CGFloat C18EdgeMargin = 2.0;
 static const CGFloat C18ShadowMargin = 17.0; /* ceil(3*2.8 + 8.03) */
 static const size_t C18MaxDimension = 2048;
 static const size_t C18MaxPixels = 1024 * 1024;
-static const NSUInteger C18CacheLimit = 24 * 1024 * 1024;
-static const NSUInteger C18CacheEntries = 6;
+static const NSUInteger C18CacheLimit = 48 * 1024 * 1024;
+static const NSUInteger C18CacheEntries = 32;
 
 typedef struct {
     CGFloat width, height, radius, scale, shadowScale;
@@ -208,42 +209,61 @@ static dispatch_queue_t C18RasterQueue(void) {
     return queue;
 }
 
-/* Only the serial raster queue accesses this strict, cost-accounted LRU.
- * Live views also own their installed images; 24MiB caps the GLOBAL CACHE,
- * not the total number of caller-created visible views. */
-static C18GlassRaster *C18CachedRaster(C18GlassRequest *request) {
-    static NSMutableDictionary<NSString *, C18GlassRaster *> *cache;
-    static NSMutableArray<NSString *> *order;
-    static NSUInteger cost;
-    if (!cache) {
-        cache = [NSMutableDictionary dictionary];
-        order = [NSMutableArray array];
-    }
-    if (C18Cancelled(request)) return nil;
-    C18GlassRaster *raster = cache[request.key];
+/* Only the serial raster queue and synchronous lookup access this strict,
+ * cost-accounted LRU. Live views also own their installed images; 48MiB caps
+ * the GLOBAL CACHE, not the total number of caller-created visible views. */
+static os_unfair_lock C18CacheLock = OS_UNFAIR_LOCK_INIT;
+static NSMutableDictionary<NSString *, C18GlassRaster *> *C18CacheMap;
+static NSMutableArray<NSString *> *C18CacheOrder;
+static NSUInteger C18CacheCost;
+
+static C18GlassRaster *C18LookupCachedRaster(NSString *key) {
+    if (!key) return nil;
+    os_unfair_lock_lock(&C18CacheLock);
+    C18GlassRaster *raster = C18CacheMap[key];
     if (raster) {
-        [order removeObject:request.key];
-        [order addObject:request.key];
-        return raster;
+        [C18CacheOrder removeObject:key];
+        [C18CacheOrder addObject:key];
     }
+    os_unfair_lock_unlock(&C18CacheLock);
+    return raster;
+}
+
+static C18GlassRaster *C18CachedRaster(C18GlassRequest *request) {
+    if (C18Cancelled(request)) return nil;
+    C18GlassRaster *raster = C18LookupCachedRaster(request.key);
+    if (raster) return raster;
     raster = [C18GlassRaster new];
     if (!C18RenderEdges(request, raster) || !C18RenderShadow(request, raster) ||
         C18Cancelled(request)) return nil;
     const C18GlassSpec s = request.spec;
     raster.cost = (s.edgeWidth * s.edgeHeight * 2 +
                    s.shadowWidth * s.shadowHeight) * 4;
-    while (order.count && (order.count >= C18CacheEntries ||
-                           cost + raster.cost > C18CacheLimit)) {
-        NSString *oldest = order.firstObject;
-        cost -= cache[oldest].cost;
-        [cache removeObjectForKey:oldest];
-        [order removeObjectAtIndex:0];
+    os_unfair_lock_lock(&C18CacheLock);
+    if (!C18CacheMap) {
+        C18CacheMap = [NSMutableDictionary dictionary];
+        C18CacheOrder = [NSMutableArray array];
+    }
+    C18GlassRaster *existing = C18CacheMap[request.key];
+    if (existing) {
+        [C18CacheOrder removeObject:request.key];
+        [C18CacheOrder addObject:request.key];
+        os_unfair_lock_unlock(&C18CacheLock);
+        return existing;
+    }
+    while (C18CacheOrder.count && (C18CacheOrder.count >= C18CacheEntries ||
+                                   C18CacheCost + raster.cost > C18CacheLimit)) {
+        NSString *oldest = C18CacheOrder.firstObject;
+        C18CacheCost -= C18CacheMap[oldest].cost;
+        [C18CacheMap removeObjectForKey:oldest];
+        [C18CacheOrder removeObjectAtIndex:0];
     }
     if (raster.cost <= C18CacheLimit) {
-        cache[request.key] = raster;
-        [order addObject:request.key];
-        cost += raster.cost;
+        C18CacheMap[request.key] = raster;
+        [C18CacheOrder addObject:request.key];
+        C18CacheCost += raster.cost;
     }
+    os_unfair_lock_unlock(&C18CacheLock);
     return raster;
 }
 
@@ -282,11 +302,11 @@ static NSString *C18SpecKey(C18GlassSpec s) {
 
 @interface C18GlassView () {
     UIVisualEffectView *_material;
-    CALayer *_tintLayer, *_shadowLayer, *_shadeLayer, *_glowLayer;
+    CALayer *_tintLayer, *_neutralTintLayer, *_shadowLayer, *_shadeLayer, *_glowLayer;
     CAShapeLayer *_resizeRim, *_resizeShadow;
     C18GlassRequest *_activeRequest;
     C18GlassRaster *_installedRaster;
-    C18GlassSpec _desiredSpec;
+    C18GlassSpec _desiredSpec, _installedSpec;
     NSString *_desiredKey, *_installedKey, *_attemptedKey;
     CFAbsoluteTime _lastChange;
     BOOL _flushScheduled, _glassContinuousCorners, _followingTransition;
@@ -296,6 +316,8 @@ static NSString *C18SpecKey(C18GlassSpec s) {
 - (void)c18Revoke;
 - (void)c18SetReady:(BOOL)ready;
 - (void)c18RefreshGeometry;
+- (void)c18ScheduleImmediate:(BOOL)immediate;
+- (void)c18FlushNow:(BOOL)immediate;
 - (void)c18Preview:(C18GlassSpec)spec;
 - (void)c18Schedule;
 - (void)c18Flush;
@@ -343,6 +365,10 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     _tintLayer.backgroundColor=[UIColor colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.35].CGColor;
     _tintLayer.hidden=YES;
     [self.layer addSublayer:_tintLayer];
+    _neutralTintLayer=[CALayer layer];
+    _neutralTintLayer.backgroundColor=[UIColor colorWithWhite:0.40 alpha:0.20].CGColor;
+    _neutralTintLayer.hidden=YES;
+    [self.layer addSublayer:_neutralTintLayer];
     _resizeShadow=[CAShapeLayer layer];
     _resizeShadow.fillColor=UIColor.blackColor.CGColor;
     _resizeShadow.opacity=0.012;
@@ -385,7 +411,6 @@ static NSString *C18SpecKey(C18GlassSpec s) {
 - (void)setGlassContinuousCorners:(BOOL)continuous {
     if (_glassContinuousCorners==continuous) return;
     _glassContinuousCorners=continuous;
-    _material.layer.cornerCurve=continuous ? kCACornerCurveContinuous : kCACornerCurveCircular;
     [self c18RefreshGeometry];
     [self setNeedsLayout];
 }
@@ -438,6 +463,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
             atomic_store_explicit(&_activeRequest->cancelled, true, memory_order_relaxed);
         return;
     }
+    if (![_installedKey isEqualToString:_desiredKey]) _attemptedKey = nil;
     [self c18RefreshGeometry];
     [self setNeedsLayout];
 }
@@ -461,6 +487,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     [CATransaction setDisableActions:YES];
     _material.hidden = YES;
     _tintLayer.hidden=YES;
+    _neutralTintLayer.hidden=YES;
     _resizeRim.hidden=_resizeShadow.hidden=YES;
     for (CALayer *layer in @[_shadowLayer, _shadeLayer, _glowLayer]) {
         layer.hidden = YES;
@@ -469,6 +496,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     [CATransaction commit];
     _installedRaster = nil;
     _installedKey = nil;
+    _installedSpec = (C18GlassSpec){0};
 }
 
 - (void)c18RefreshGeometry {
@@ -488,7 +516,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
         if (self.window || !_ready) [self c18Revoke];
         return;
     }
-    spec.continuous=_glassContinuousCorners;
+    spec.continuous = NO;
     NSString *key = C18SpecKey(spec);
     _desiredSpec = spec;
     if (![_desiredKey isEqualToString:key]) {
@@ -501,11 +529,21 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     if ([_installedKey isEqualToString:key] && _installedRaster) {
         /* Bounds-origin/position changes reuse the same pixels. */
         [self c18Install:_installedRaster spec:spec key:key];
-    } else {
-        [self c18Preview:spec];
-        [self c18SetReady:YES];
-        [self c18Schedule];
+        return;
     }
+    C18GlassRaster *cached = C18LookupCachedRaster(key);
+    if (cached) {
+        [self c18Install:cached spec:spec key:key];
+        return;
+    }
+    BOOL sameGeometry = _installedRaster &&
+        fabs(_installedSpec.width - spec.width) < 0.01 &&
+        fabs(_installedSpec.height - spec.height) < 0.01 &&
+        fabs(_installedSpec.radius - spec.radius) < 0.01 &&
+        _installedSpec.scale == spec.scale;
+    if (!sameGeometry) [self c18Preview:spec];
+    [self c18SetReady:YES];
+    [self c18ScheduleImmediate:(!_installedRaster || sameGeometry)];
 }
 
 /* During a continuous drag, redraw the exact current contour as a cheap
@@ -519,30 +557,49 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     [CATransaction setDisableActions:YES];
     _material.frame=body;
     _material.layer.cornerRadius=innerRadius;
+    _material.layer.cornerCurve=kCACornerCurveCircular;
     _material.hidden=NO;
     _tintLayer.frame=body;
     _tintLayer.cornerRadius=innerRadius;
-    _tintLayer.cornerCurve=_material.layer.cornerCurve;
+    _tintLayer.cornerCurve=kCACornerCurveCircular;
+    _tintLayer.masksToBounds=YES;
     _tintLayer.hidden=NO;
+    _neutralTintLayer.frame=body;
+    _neutralTintLayer.cornerRadius=innerRadius;
+    _neutralTintLayer.cornerCurve=kCACornerCurveCircular;
+    _neutralTintLayer.masksToBounds=YES;
+    _neutralTintLayer.hidden=NO;
     _shadowLayer.hidden=_shadeLayer.hidden=_glowLayer.hidden=YES;
     _resizeShadow.frame=self.layer.bounds;
     _resizeRim.frame=self.layer.bounds;
     CGRect contour=(CGRect){CGPointZero,outer.size};
-    _resizeShadow.path=[UIBezierPath bezierPathWithRoundedRect:contour cornerRadius:s.radius].CGPath;
-    _resizeShadow.shadowPath=_resizeShadow.path;
-    _resizeRim.path=[UIBezierPath bezierPathWithRoundedRect:CGRectInset(contour,C18BodyInset,C18BodyInset)
-                                             cornerRadius:innerRadius].CGPath;
+    CGFloat outerR=MIN(s.radius, MIN(contour.size.width, contour.size.height) * 0.5);
+    CGRect innerRect=CGRectInset(contour,C18BodyInset,C18BodyInset);
+    CGFloat innerR=MIN(innerRadius, MIN(innerRect.size.width, innerRect.size.height) * 0.5);
+    CGPathRef outerPath=CGPathCreateWithRoundedRect(contour, outerR, outerR, NULL);
+    CGPathRef innerPath=CGPathCreateWithRoundedRect(innerRect, innerR, innerR, NULL);
+    _resizeShadow.path=outerPath;
+    _resizeShadow.shadowPath=outerPath;
+    _resizeRim.path=innerPath;
+    CGPathRelease(outerPath);
+    CGPathRelease(innerPath);
     _resizeRim.strokeColor=[UIColor colorWithWhite:1 alpha:s.dark ? 0.18 : 0.14].CGColor;
     _resizeRim.hidden=_resizeShadow.hidden=NO;
     [CATransaction commit];
 }
 
-/* Trailing-edge debounce: one pending main-queue callback and one worker per
- * instance, even under continuous resize. No repeating timer/display link.
- * Rendering starts only after 120ms of stable pixel geometry. */
+/* Trailing-edge debounce during resize; immediate for initial mount and dark-mode switches. */
 - (void)c18Schedule {
+    [self c18ScheduleImmediate:NO];
+}
+
+- (void)c18ScheduleImmediate:(BOOL)immediate {
     if (_flushScheduled || _activeRequest || !_desiredKey || !self.window ||
         [_attemptedKey isEqualToString:_desiredKey]) return;
+    if (immediate) {
+        [self c18FlushNow:YES];
+        return;
+    }
     _flushScheduled = YES;
     const double delay = MAX(0, 0.12 - (CFAbsoluteTimeGetCurrent() - _lastChange));
     __weak C18GlassView *weakSelf = self;
@@ -551,15 +608,19 @@ static NSString *C18SpecKey(C18GlassSpec s) {
         C18GlassView *view = weakSelf;
         if (!view) return;
         view->_flushScheduled = NO;
-        [view c18Flush];
+        [view c18FlushNow:NO];
     });
 }
 
 - (void)c18Flush {
+    [self c18FlushNow:NO];
+}
+
+- (void)c18FlushNow:(BOOL)immediate {
     if (!self.window || !_desiredKey || _activeRequest ||
         [_attemptedKey isEqualToString:_desiredKey]) return;
-    if (CFAbsoluteTimeGetCurrent() - _lastChange < 0.12) {
-        [self c18Schedule];
+    if (!immediate && CFAbsoluteTimeGetCurrent() - _lastChange < 0.12) {
+        [self c18ScheduleImmediate:NO];
         return;
     }
     C18GlassRequest *request = [C18GlassRequest new];
@@ -576,16 +637,16 @@ static NSString *C18SpecKey(C18GlassSpec s) {
                 if (!view || view->_activeRequest != request) return;
                 view->_activeRequest = nil;
                 const BOOL cancelled = C18Cancelled(request);
-                if (cancelled && [view->_attemptedKey isEqualToString:request.key])
+                if ((cancelled || !view.window) && [view->_attemptedKey isEqualToString:request.key])
                     view->_attemptedKey = nil;
                 if (!cancelled && raster && view.window &&
                     [view->_desiredKey isEqualToString:request.key]) {
                     [view c18Install:raster spec:request.spec key:request.key];
-                }
-                if (!cancelled && !raster && [view->_desiredKey isEqualToString:request.key])
+                } else if (!cancelled && !raster && [view->_desiredKey isEqualToString:request.key]) {
                     [view c18Revoke];
+                }
                 /* Allocation failure returns to the native material. */
-                [view c18Schedule];
+                [view c18ScheduleImmediate:NO];
             });
         }
     });
@@ -597,6 +658,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
         _shadowLayer.superlayer != self.layer || _shadeLayer.superlayer != self.layer ||
         _glowLayer.superlayer != self.layer || !self.window ||
         ![_desiredKey isEqualToString:key]) {
+        if (!self.window && [_attemptedKey isEqualToString:key]) _attemptedKey = nil;
         [self c18Revoke];
         return;
     }
@@ -607,12 +669,17 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     [CATransaction setDisableActions:YES];
     _material.frame = body;
     _material.layer.cornerRadius = MAX(s.radius - C18BodyInset, 0);
-    _material.layer.cornerCurve = s.continuous ? kCACornerCurveContinuous : kCACornerCurveCircular;
+    _material.layer.cornerCurve = kCACornerCurveCircular;
     _tintLayer.frame=body;
     _tintLayer.cornerRadius=_material.layer.cornerRadius;
-    _tintLayer.cornerCurve=s.continuous ? kCACornerCurveContinuous : kCACornerCurveCircular;
+    _tintLayer.cornerCurve=kCACornerCurveCircular;
     _tintLayer.masksToBounds=YES;
     _tintLayer.hidden=NO;
+    _neutralTintLayer.frame=body;
+    _neutralTintLayer.cornerRadius=_material.layer.cornerRadius;
+    _neutralTintLayer.cornerCurve=kCACornerCurveCircular;
+    _neutralTintLayer.masksToBounds=YES;
+    _neutralTintLayer.hidden=NO;
     /* No stretching: frames are the exact raster pixel dimensions / scale. */
     const CGRect edges = CGRectMake(origin.x - C18EdgeMargin, origin.y - C18EdgeMargin,
                                      s.edgeWidth / s.scale, s.edgeHeight / s.scale);
@@ -631,6 +698,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     [CATransaction commit];
     _installedRaster = raster;
     _installedKey = key;
+    _installedSpec = s;
     /* Full-layer atomic installation precedes the observable readiness event.
      * This means configured, not a promise about compositor presentation time. */
     [self c18SetReady:YES];

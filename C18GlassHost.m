@@ -78,6 +78,7 @@ static CADisplayLink *C18MediaLink;
 static NSUInteger C18MediaGeneration;
 static CFTimeInterval C18MediaDeadline;
 static void C18MediaStop(void);
+static void C18GlassQueueRefresh(void);
 static void C18SliderStopObserving(void);
 static void C18SliderRefreshOwner(UIView *owner);
 static BOOL C18MediaAlign(C18GlassBinding *binding);
@@ -159,12 +160,62 @@ static void C18GlassApplyVisibility(C18GlassBinding *b) {
 }
 @end
 
+static char suppressionKey;
+@interface C18GlassSuppression : NSObject
+@property(nonatomic, weak) UIView *surface;
+@property(nonatomic, strong) CALayer *blank;
+@property(nonatomic, strong) CALayer *originalMask;
+@property(nonatomic) BOOL ownsMask;
+@end
+@implementation C18GlassSuppression
+- (void)restore {
+    if (_ownsMask && _blank && _surface.layer.mask==_blank) _surface.layer.mask=_originalMask;
+    _ownsMask=NO; _originalMask=nil;
+}
+- (void)dealloc { [self restore]; }
+@end
+static NSHashTable *suppressions;
+static void C18GlassSuppressSurface(UIView *surface, BOOL suppress) {
+    if (![surface isKindOfClass:UIView.class]) return;
+    C18GlassSuppression *s=objc_getAssociatedObject(surface,&suppressionKey);
+    if (!suppress) {
+        if (s) { [s restore]; objc_setAssociatedObject(surface,&suppressionKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); [suppressions removeObject:s]; }
+        return;
+    }
+    if (!s) {
+        s=[C18GlassSuppression new]; s.surface=surface;
+        objc_setAssociatedObject(surface,&suppressionKey,s,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!suppressions) suppressions=[NSHashTable weakObjectsHashTable];
+        [suppressions addObject:s];
+    }
+    if (!s.blank || surface.layer.mask!=s.blank) {
+        if (surface.layer.mask && surface.layer.mask!=s.blank) return;
+        s.originalMask=surface.layer.mask;
+        if (!s.blank) s.blank=[CALayer layer];
+        s.blank.bounds=CGRectZero; s.blank.contents=nil;
+        surface.layer.mask=s.blank;
+        s.ownsMask=(surface.layer.mask==s.blank);
+    }
+}
+
 static void C18GlassBind(UIView *anchor, UIView *module, BOOL replace, BOOL inside,
                          CGFloat corner, NSMutableSet<UIView *> *seen) {
     if ([seen containsObject:anchor] || ![anchor isKindOfClass:UIView.class] || !C18GlassVisibleInModule(anchor,module) ||
         !C18GlassFiniteRect(anchor.bounds) || !isfinite(corner)) return;
     UIView *parent=inside ? anchor : anchor.superview;
     if (!parent || (!inside && !CATransform3DIsAffine(anchor.layer.transform))) return;
+    C18GlassSuppressSurface(anchor,NO);
+    if (!inside) {
+        for (UIView *p=parent; p; p=p.superview) {
+            if (p.clipsToBounds && ![p isKindOfClass:UIScrollView.class] &&
+                !C18GlassIsMaterial(p) && ![p isKindOfClass:UIVisualEffectView.class] &&
+                !C18GlassIs(p,"C18ConnectivityView")) {
+                CGRect ab=[p convertRect:anchor.bounds fromView:anchor];
+                if (C18GlassFiniteRect(ab) && CGRectContainsRect(CGRectInset(ab,-2,-2),p.bounds)) p.clipsToBounds=NO;
+            }
+            if (p==module) break;
+        }
+    }
     BOOL sliderTrack=NO;
     if (!inside) {
         for (UIView *p=anchor.superview; p; p=p.superview) {
@@ -186,11 +237,12 @@ static void C18GlassBind(UIView *anchor, UIView *module, BOOL replace, BOOL insi
         b.glass.accessibilityElementsHidden=YES;
         b.glass.isAccessibilityElement=NO;
         __weak C18GlassBinding *weakBinding=b;
-        b.glass.readinessChanged=^(__unused C18GlassView *view) {
+        b.glass.readinessChanged=^(C18GlassView *view) {
             [CATransaction begin];
             [CATransaction setDisableActions:YES];
             C18GlassApplyVisibility(weakBinding);
             [CATransaction commit];
+            if (view.ready) C18GlassQueueRefresh();
         };
         objc_setAssociatedObject(anchor,&bindingKey,b,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (!bindings) bindings=[NSHashTable weakObjectsHashTable];
@@ -299,6 +351,18 @@ static void C18GlassWalk(UIView *view, UIView *scope, BOOL slider,
     BOOL currentSlider=C18GlassSliderView(view);
     slider = slider || currentSlider || C18GlassIs(view,"C18BrightnessView") || C18GlassIs(view,"C18VolumeView");
     UIView *leaf=C18GlassExplicitSurface(view);
+    UIView *skipLeaf=leaf;
+    if (leaf && C18GlassIs(view,"C18ModuleView")) {
+        UIView *content=C18FiveObject(view,sel_registerName("contentView"));
+        UIView *inner=C18GlassIs(content,"C18ButtonModuleView") ? C18GlassExplicitSurface(content) : nil;
+        if (inner && !inner.hidden && [inner isDescendantOfView:content] && C18GlassCoveringSurface(inner,content)) {
+            C18GlassBinding *outerBinding=objc_getAssociatedObject(leaf,&bindingKey);
+            if (outerBinding) C18GlassDetach(outerBinding);
+            C18GlassBinding *innerBinding=objc_getAssociatedObject(inner,&bindingKey);
+            C18GlassSuppressSurface(leaf,innerBinding.glass.ready);
+            leaf=nil;
+        }
+    }
     if (leaf) C18GlassBind(leaf,scope,YES,NO,leaf.layer.cornerRadius,seen);
     else if (!slider && C18GlassDedicatedMaterial(view)) {
         C18GlassBind(view,scope,YES,NO,view.layer.cornerRadius,seen);
@@ -319,7 +383,7 @@ static void C18GlassWalk(UIView *view, UIView *scope, BOOL slider,
         }
     }
     for (UIView *child in [view.subviews copy]) {
-        if (child==leaf) continue;
+        if (child==skipLeaf) continue;
         C18GlassWalk(child,scope,slider,seen,depth+1,budget);
     }
 }
@@ -348,6 +412,10 @@ static BOOL C18GlassVisitUptime(UIView *wrapper, UIView *content, NSMutableSet<U
                                     [old isDescendantOfView:content])) C18GlassDetach(binding);
     }
     if (anchor) C18GlassBind(anchor,scope,YES,NO,anchor.layer.cornerRadius,seen);
+    if (outer && outer!=anchor) {
+        C18GlassBinding *anchorBinding=anchor ? objc_getAssociatedObject(anchor,&bindingKey) : nil;
+        C18GlassSuppressSurface(outer, anchorBinding.glass.ready);
+    }
     return YES;
 }
 
@@ -419,6 +487,8 @@ void C18GlassEndPresentation(void) {
         if (C18FiveIsPresented()) return;
         [CATransaction begin]; [CATransaction setDisableActions:YES];
         for (C18GlassBinding *b in bindings.allObjects) C18GlassDetach(b);
+        for (C18GlassSuppression *s in suppressions.allObjects) [s restore];
+        [suppressions removeAllObjects];
         [CATransaction commit];
     });
 }

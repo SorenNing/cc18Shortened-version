@@ -109,3 +109,9 @@ assert 'primarySlider' in slider and 'b.sliderTrack' in host
 assert 'C18GlassRefreshRound(view)' in host and 'C18MediaClosing==content && C18MediaLink' in host
 assert 'spec.continuous=_glassContinuousCorners;' in renderer
 print('SLIDER_AND_FOUR_FIX_GUARDS_OK')
+
+assert 'colorWithWhite:0.40 alpha:0.20' in renderer and '_neutralTintLayer' in renderer
+assert 'kCACornerCurveCircular' in renderer and '_material.layer.cornerCurve=continuous' not in renderer
+assert 'C18LookupCachedRaster' in renderer and 'C18CacheEntries = 32' in renderer
+assert 'C18GlassSuppressSurface' in host and 'p.clipsToBounds=NO' in host
+print('ALL_MODULES_EDGE_FLASH_AND_TINT_OK')

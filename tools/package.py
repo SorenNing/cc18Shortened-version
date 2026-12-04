@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE_VERSION = "1.0"
-VERSION = "1.0.6"
+VERSION = "1.0.7"
 CONTROL_VERSION_FIELD = re.compile(br"(?m)^Version:([^\r\n]*)")
 PACKAGE_ID = "com.ning.controlcenter18"
 LEGACY_PACKAGE_ID = "com.evgeniy558.controlcenter18"

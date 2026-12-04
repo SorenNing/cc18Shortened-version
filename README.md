@@ -1,12 +1,12 @@
-# CC18 八模块版 · 1.0.6 滑杆与玻璃稳定性修复
+# CC18 八模块版 · 1.0.7 全模块边缘、闪屏与叠色修复
 
 独立仓库 `SorenNing/cc18Shortened-version`，以软件源 1.0 的 79 文件快照为基线，不含已撤回的圆角滑块测试版。原核心仍由 `Vendor/baseline-*.deb` 提供。
 
 ## GlassPlatter 外观
 
-1.0.6 针对四项真机反馈：连接圆钮退选后保留普通态底板；播放器收起时维持几何跟随到原生布局收敛；亮度与音量的已识别底轨跨临时布局隐藏保持绑定；拖动及回弹期间玻璃轮廓读取底轨 presentation 几何。保留原生值填充、图标和触控。
+1.0.7 针对全模块共性问题：修复了圆角主体与光栅边缘曲线不一致导致胶囊与运行时间模块内圈双线；修复了异步光栅脱离窗口后卡在预览态导致的边缘与阴影消失；放大缓存并在切换深色模式时保留现有光栅直到新光栅原子替换，消除切暗闪烁；抑制重复外层底板并解除同尺寸父视图裁切，消除运行时间暗色重阴影及单按钮缺边。
 
-外观继续使用 UIKit Light 加冷灰蓝 RGB(0.38, 0.43, 0.52)，模块叠层不透明度 35%；全屏保留原生模糊、不加额外叠层。GlassPlatter 亮边、暗边和阴影绘制不变。设备运行结果仍需真机复测确认。
+模块叠色在 UIKit Light + 冷灰蓝 `RGB(0.38, 0.43, 0.52)`（35%）基础上叠加一层 20% 中性灰（`white:0.40`）；全屏保留原生模糊、不加额外叠层。GlassPlatter 亮边、暗边和阴影绘制参数不变。设备运行结果仍需真机复测确认。
 
 边缘与阴影移植自 [`ning682/GlassPlatter`](https://github.com/ning682/GlassPlatter)，改为适配 CC18 的多尺寸圆角矩形和有界位图缓存。许可和署名见 `GlassPlatter-LICENSE` 与 `GlassPlatter-NOTICE`。
 
@@ -62,7 +62,7 @@ python3 tools/test_power_root.py
 
 独立插件设置页和PreferenceLoader入口已从两个Vendor中物理删除。本次继续实际删除保存预设、导入预设、日志浏览与分享、文档选择器及其处理源码，原`C18SettingsActions.h/.m`不再存在。改为只含两个偏好读写方法的`C18EnableControl.h/.m`。不保留隐藏页、跳转入口或仅禁用的动作代码。
 
-原生App内访问、还原控制中心、控制中心引擎、四五键和八个保留模块不在删除范围。本次包版本 1.0.6，原版基线不动。
+原生App内访问、还原控制中心、控制中心引擎、四五键和八个保留模块不在删除范围。本次包版本 1.0.7，原版基线不动。
 
 上一版用户反馈四项未显示并且设置App闪退。2026-11-21 20:50:52 的真实报告为NSRangeException：`-[__NSArrayM objectAtIndex:]: index 0 beyond bounds for empty array`，异常链包含系统`ControlCenterSettings`的`_identifierAtIndexPath:`（静态+0x36b0，调用objectAtIndex）及CCSupport的cell呈现。新增分组进入系统按模块行索引的路径，是需要移除的风险点。
 
