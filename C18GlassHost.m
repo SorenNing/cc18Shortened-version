@@ -334,17 +334,6 @@ void C18GlassRefreshModules(id shell) {
     refreshing=YES;
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     @try {
-    UIView *root=C18GlassIvar(shell,"_root");
-    UIView *full=C18GlassIvar(shell,"_background");
-    if ([root isKindOfClass:UIView.class] && C18GlassIsMaterial(full) && full.superview==root) {
-        static char tintKey;
-        CALayer *tint=objc_getAssociatedObject(full,&tintKey);
-        if (!tint) {
-            tint=[CALayer layer]; tint.backgroundColor=[UIColor colorWithWhite:0.40 alpha:0.28].CGColor;
-            [full.layer addSublayer:tint]; objc_setAssociatedObject(full,&tintKey,tint,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-        tint.frame=full.bounds;
-    }
         NSMutableSet<UIView *> *seen=[NSMutableSet set];
         NSMutableArray *modules=[list mutableCopy];
         id expanded=C18GlassIvar(shell,"_expandedModule");

@@ -21,10 +21,10 @@
     "C18FiveEditor.m": "51de5cd3a6a97b95dd4249c28973988846dba2d5a6216081b9ddb4e9e6dcded6",
     "C18FiveModules.m": "72b414a5a3669fe9ed7f13233fadec881e0e6e7d9dc83aa55860322b9b067fb0",
     "C18GlassHost.h": "4cdce95a486fb045f01a45c368f011d4b231c39eba95aed8ddcab6d52aed1d71",
-    "C18GlassHost.m": "a9bfe4f5236112e51de012fb3c5186c39ddea599b1708e313f18d87b4a388217",
+    "C18GlassHost.m": "3b068bc9530cf3d59cf8805a7bd2c2ec6e58efc62f3ff878fe1dc15208aa6217",
     "C18GlassMath.h": "35c13c46c0d2d15bc9b73db19c68e4780fb6afb2bcaddd80fabda114abd56b11",
     "C18GlassView.h": "48017542ac20a8b8d6483c8c3015ca753d424f7536373ce80a17842962455c4b",
-    "C18GlassView.m": "beea90d58ff5d7e7378f27f8d1c3a5422e432688c8938352b9ce6298768a30be",
+    "C18GlassView.m": "8e0ab481891cd726426a93e4671b85279f9469eafd3fee173505d56efb0d3915",
     "C18GlyphGeometry.h": "7e282431d242d40871fed7e9bd05c3df81d69747833c0f908576307169caca37",
     "C18GlyphSources.h": "4c3a281c11a429148493c7a2c0ed3a9fb2250a6f9a8915ea2265eebc11b25891",
     "C18GlyphSources.m": "bd5c6af9a7b4ff0995046808aec7a96f4a41067b95a221b914cab9061ca956e9",
@@ -52,7 +52,7 @@
     "GlassPlatter-LICENSE": "8fc0715d615ed988ca4bf59edf6d539c0707297f82591dc2fae0171f625065ee",
     "GlassPlatter-NOTICE": "1e6cf37ca9a42725299753571fc6cf0de79afe11e4a1c30c613994243c59a39a",
     "POWER-FIX.md": "c9b2f82af2a9b09c71916bf31ea4c1394b60b2aad18562ae819ea15cb0d4f514",
-    "README.md": "f121a85efbeca6c93de52bbbfb027934426a2f1ec39b16874c7e9a31b26d2747",
+    "README.md": "e143ffbbc9ff01f58a8abbaab5195db6636837ed38d9e3b346521264084381ae",
     "Resources/C18DataSwitchGlyph.b64": "c112c7fe9306f3dac626ba22663ec6530ffbd958bbf90de4c7602ce38271c078",
     "Resources/C18DataSwitchGlyph.png": "34c2b0e4a79fa6a1b1b53f0c7e534519c4ad80bbd4c689ac58e88423fbaa6440",
     "Resources/C18PowerHelper.entitlements": "7b2cac0d475041f61be9859c8fbbf7163f5365d92df3f6f7ddba557ed41e266e",
@@ -86,7 +86,7 @@
     "tools/retained_modules.py": "779cdcf8f1e8775cfdf5807abede0ca7adfa68d9b5c757aec73b7a805522d921",
     "tools/sileo_icon.py": "3cb1e221c33c565c588e9afb85c476614a03bfac4b6c6b1864f4b6e2feae5bfa",
     "tools/test_enable_lifecycle.py": "37a317e69f6e3fc7a84fc5a52cbe42580623f10f68194a0cb6cea8697e4edccb",
-    "tools/test_glass.py": "194aceddd7f520f45d23062af9275898c67eb93925cf1856cf2e6d26b155086c",
+    "tools/test_glass.py": "e35628ea4388220b29d1eff7b347849ef2033203872b2eb38cf0caeb6b465610",
     "tools/test_module_migration.py": "cd1d4266180638a1d0164c2d1155f1a15fe8829728fc539285de81eeef478d21",
     "tools/test_native_access.py": "4e1736f74d120bf37364bf646e44a60c56c67482e65b39dfca48e652b7eec17c",
     "tools/test_native_install.py": "929dce84afcf814eb16994c6d0ef54a576df0fabffdb3b7962133edc6e8bd424",
@@ -99,6 +99,6 @@
     "C18GlassSlider.inc": "e248f7762d3c5944a4287721fd1d36b295ca2fbf3eb6eb66c8c527cf379aa08c",
     "C18GlassConnectivity.inc": "14d8a78bcbcbe26af07b8d4617d7fb326812bb75dd03ad6d58329f3b5330f0ab"
   },
-  "source_change": "Only increase module tint alpha to 0.35 and native full-screen tint alpha to 0.28; bump package version.",
+  "source_change": "Preview module cool gray-blue tint RGB(0.38,0.43,0.52) at 35%; retain native fullscreen material without added tint; no build.",
   "glass_base_source_tree": "2e098430ae41bcdb074697afef8ca137b5e449b7"
 }

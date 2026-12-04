@@ -340,7 +340,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     _material.hidden = YES;
     [self addSubview:_material];
     _tintLayer=[CALayer layer];
-    _tintLayer.backgroundColor=[UIColor colorWithWhite:0.40 alpha:0.35].CGColor;
+    _tintLayer.backgroundColor=[UIColor colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.35].CGColor;
     _tintLayer.hidden=YES;
     [self.layer addSublayer:_tintLayer];
     _resizeShadow=[CAShapeLayer layer];
