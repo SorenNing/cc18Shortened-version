@@ -95,6 +95,42 @@ static double C18GlowProfile(double depth, BOOL dark) {
     return values[i] + (values[i + 1] - values[i]) * (p - i);
 }
 
+/* Final bytes, not approximated depth/profile values. Straight SDF regions
+ * repeat these exact inputs along an axis; corners still run the full math. */
+typedef struct { uint8_t shade, glow; } C18EdgePixel;
+static C18EdgePixel C18EvaluateEdge(C18GlassSDF g, BOOL dark) {
+    C18EdgePixel pixel = {0, 0};
+    const double d = g.distance, nx = g.normalX, ny = g.normalY;
+    if (d > 3 || d < -150) return pixel;
+    const double nx2 = nx * nx, ny2 = ny * ny;
+    const double side = nx2 * nx2 * nx2;
+    const double inside = C18GlassRimCoverage(d, nx, ny);
+    const double near = C18GlassRimCoverage(d - 1, nx, ny);
+    const double far = C18GlassRimCoverage(d - 2, nx, ny);
+    double a = (near - inside) * (dark ? 0.70 * side : 0.12 + 0.23 * side)
+             + (far - near) * (dark ? 0.34 * side : 0.06 + 0.11 * side);
+    double level = 0;
+    if (inside > 0) {
+        const double depth = fmax(-d, 0);
+        level = C18GlowProfile(depth / 1.05, dark) * (1.30 * 1.40) * pow(ny2, 0.8) * inside;
+        if (ny < 0) {
+            const double t = (depth - 33) / 18;
+            a += 0.016 * exp(-t * t) * ny2 * inside;
+        }
+        const double t = depth / 35;
+        a += 0.021 * exp(-t * t) * nx2 * inside;
+    }
+    pixel.shade = (uint8_t)(C18GlassClamp(a, 0, 1) * 255);
+    pixel.glow = (uint8_t)C18GlassClamp(level, 0, 255);
+    return pixel;
+}
+
+typedef struct {
+    double qx;
+    C18EdgePixel pixel;
+    uint8_t ready;
+} C18EdgeColumn;
+
 static BOOL C18RenderEdges(C18GlassRequest *request, C18GlassRaster *raster) {
     const C18GlassSpec s = request.spec;
     const size_t count = s.edgeWidth * s.edgeHeight;
@@ -105,37 +141,39 @@ static BOOL C18RenderEdges(C18GlassRequest *request, C18GlassRaster *raster) {
     const double r = fmax(s.radius - C18BodyInset, 0) * s.scale;
     const double cx = (C18EdgeMargin + s.width / 2) * s.scale;
     const double cy = (C18EdgeMargin + s.height / 2) * s.scale;
+    /* Per-render scratch only: <=64KiB, no global state or cache contention.
+     * On allocation failure use the original uncached per-pixel evaluation. */
+    C18EdgeColumn *columns = s.edgeWidth <= (64 * 1024) / sizeof(C18EdgeColumn)
+                          ? calloc(s.edgeWidth, sizeof(C18EdgeColumn)) : NULL;
+    const double clampedR = C18GlassClamp(r, 0.0, fmin(halfW, halfH));
+    if (columns) {
+        for (size_t x = 0; x < s.edgeWidth; ++x)
+            columns[x].qx = fabs(x + 0.5 - cx) - (halfW - clampedR);
+    }
     for (size_t y = 0; y < s.edgeHeight; ++y) {
-        if (C18Cancelled(request)) { free(shade); free(glow); return NO; }
+        if (C18Cancelled(request)) { free(columns); free(shade); free(glow); return NO; }
+        const double qy = fabs(y + 0.5 - cy) - (halfH - clampedR);
+        C18EdgePixel rowPixel = {0, 0};
+        BOOL rowReady = NO;
         for (size_t x = 0; x < s.edgeWidth; ++x) {
-            const C18GlassSDF g = C18GlassRoundedRectSDF(x + 0.5 - cx,
-                                       y + 0.5 - cy, halfW, halfH, r);
-            const double d = g.distance, nx = g.normalX, ny = g.normalY;
-            if (d > 3 || d < -150) continue;
-            const double nx2 = nx * nx, ny2 = ny * ny;
-            const double side = nx2 * nx2 * nx2;
-            const double inside = C18GlassRimCoverage(d, nx, ny);
-            const double near = C18GlassRimCoverage(d - 1, nx, ny);
-            const double far = C18GlassRimCoverage(d - 2, nx, ny);
-            double a = (near - inside) * (s.dark ? 0.70 * side : 0.12 + 0.23 * side)
-                     + (far - near) * (s.dark ? 0.34 * side : 0.06 + 0.11 * side);
-            double level = 0;
-            if (inside > 0) {
-                const double depth = fmax(-d, 0);
-                level = C18GlowProfile(depth / 1.05, s.dark) * (1.30 * 1.40) * pow(ny2, 0.8) * inside;
-                if (ny < 0) {
-                    const double t = (depth - 33) / 18;
-                    a += 0.016 * exp(-t * t) * ny2 * inside;
-                }
-                const double t = depth / 35;
-                a += 0.021 * exp(-t * t) * nx2 * inside;
+            const unsigned axis = columns ? C18GlassRoundedRectAxis(columns[x].qx, qy) : 0;
+            C18EdgePixel pixel;
+            if (axis == 1 && columns[x].ready) {
+                pixel = columns[x].pixel;
+            } else if (axis == 2 && rowReady) {
+                pixel = rowPixel;
+            } else {
+                pixel = C18EvaluateEdge(C18GlassRoundedRectSDF(x + 0.5 - cx,
+                                         y + 0.5 - cy, halfW, halfH, r), s.dark);
+                if (axis == 1) { columns[x].pixel = pixel; columns[x].ready = 1; }
+                if (axis == 2) { rowPixel = pixel; rowReady = YES; }
             }
             const size_t i = (y * s.edgeWidth + x) * 4;
-            shade[i + 3] = (uint8_t)(C18GlassClamp(a, 0, 1) * 255);
-            const uint8_t b = (uint8_t)C18GlassClamp(level, 0, 255);
-            glow[i] = glow[i + 1] = glow[i + 2] = glow[i + 3] = b;
+            shade[i + 3] = pixel.shade;
+            glow[i] = glow[i + 1] = glow[i + 2] = glow[i + 3] = pixel.glow;
         }
     }
+    free(columns);
     raster->shade = C18CreateRGBA(shade, s.edgeWidth, s.edgeHeight);
     raster->glow = C18CreateRGBA(glow, s.edgeWidth, s.edgeHeight);
     return raster->shade && raster->glow;
@@ -156,11 +194,22 @@ static BOOL C18RenderShadow(C18GlassRequest *request, C18GlassRaster *raster) {
     float *horizontal = calloc(rows * width, sizeof(float));
     uint8_t *bytes = calloc(width * height, 4);
     if (!horizontal || !bytes) { free(horizontal); free(bytes); return NO; }
+    size_t firstFlat = rows, lastFlat = rows;
     for (size_t row = 0; row < rows; ++row) {
         if (C18Cancelled(request)) { free(horizontal); free(bytes); return NO; }
         const double py = row + 0.5;
         if (py >= shapeH) continue;
         const double dy = fmax(fabs(py - shapeH / 2) - (shapeH / 2 - r), 0);
+        if (dy == 0.0) {
+            lastFlat = row;
+            if (firstFlat != rows) {
+                /* Exact same start/end, erfc arguments and float rounding. */
+                __builtin_memcpy(horizontal + row * width, horizontal + firstFlat * width,
+                       width * sizeof(float));
+                continue;
+            }
+            firstFlat = row;
+        }
         const double half = sqrt(fmax(r * r - dy * dy, 0));
         const double start = left + r - half;
         const double end = left + s.width * scale - r + half;
@@ -181,9 +230,19 @@ static BOOL C18RenderShadow(C18GlassRequest *request, C18GlassRaster *raster) {
         const double t = (k - fraction) / sigma;
         weights[k + reach] = exp(-0.5 * t * t) / (sigma * sqrt(2 * acos(-1.0)));
     }
+    size_t flatOutput = height;
     for (size_t y = 0; y < height; ++y) {
         if (C18Cancelled(request)) { free(horizontal); free(bytes); return NO; }
         const int middle = (int)y - topInteger;
+        /* Reuse only when EVERY original k sample is the identical flat row.
+         * Partial kernels and rounded caps retain the original summation order. */
+        const BOOL flat = firstFlat < rows && middle - reach >= (int)firstFlat &&
+                          middle + reach <= (int)lastFlat;
+        if (flat && flatOutput != height) {
+            __builtin_memcpy(bytes + y * width * 4, bytes + flatOutput * width * 4, width * 4);
+            continue;
+        }
+        if (flat) flatOutput = y;
         for (size_t x = 0; x < width; ++x) {
             double coverage = 0;
             for (int k = -reach; k <= reach; ++k) {
@@ -372,7 +431,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     _gaussianLayer=C18CreateGaussianBackdrop();
     if (_gaussianLayer) [self.layer insertSublayer:_gaussianLayer above:_material.layer];
     _tintLayer=[CALayer layer];
-    _tintLayer.backgroundColor=[UIColor colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.15].CGColor;
+    _tintLayer.backgroundColor=[UIColor colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.25].CGColor;
     _tintLayer.hidden=YES;
     [self.layer addSublayer:_tintLayer];
     _neutralTintLayer=[CALayer layer];

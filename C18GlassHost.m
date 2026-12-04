@@ -554,6 +554,7 @@ static BOOL C18GlassVisitUptime(UIView *wrapper, UIView *content, NSMutableSet<U
 }
 
 #include "C18GlassPanels.inc"
+#include "C18GlassEditHandle.inc"
 
 static BOOL refreshing;
 static BOOL finishingCollapse;
@@ -601,6 +602,8 @@ void C18GlassRefreshModules(id shell) {
             }
         }
         C18GlassVisitPanels(shell,shellRoot,seen);
+        // Resolve the current painted page edge only after tile/media binding.
+        for (UIView *wrapper in modules) C18GlassAlignEditHandle(wrapper);
         for (C18GlassBinding *b in bindings.allObjects) {
             if (!b.anchor) { C18GlassDetach(b); continue; }
             if ([seen containsObject:b.anchor]) continue;
@@ -630,6 +633,7 @@ void C18GlassEndPresentation(void) {
         for (C18GlassSuppression *s in suppressions.allObjects) [s restore];
         [suppressions removeAllObjects];
         C18GlassRestoreAllArtwork();
+        C18GlassRestoreAllEditHandles();
         [CATransaction commit];
     });
 }
@@ -649,7 +653,19 @@ static void C18GlassQueueRefresh(void) {
         if (c18Original##N) ((void(*)(id,SEL))c18Original##N)(view,cmd); \
         C18GlassQueueRefresh(); \
     }
-C18_GLASS_LAYOUT(0) C18_GLASS_LAYOUT(1) C18_GLASS_LAYOUT(3)
+static IMP c18Original0;
+static void c18Layout0(UIView *view,SEL cmd) {
+    // Hand native layout its own coordinates; never compound the correction.
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    C18GlassRestoreEditHandle(view);
+    [CATransaction commit];
+    if (c18Original0) ((void(*)(id,SEL))c18Original0)(view,cmd);
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    C18GlassAlignEditHandle(view);
+    [CATransaction commit];
+    C18GlassQueueRefresh();
+}
+C18_GLASS_LAYOUT(1) C18_GLASS_LAYOUT(3)
 static IMP c18Original2;
 static void c18Layout2(id view,SEL cmd) {
     if (c18Original2) ((void(*)(id,SEL))c18Original2)(view,cmd);

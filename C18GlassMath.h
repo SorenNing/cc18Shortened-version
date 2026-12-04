@@ -44,6 +44,16 @@ static inline C18GlassSDF C18GlassRoundedRectSDF(double x, double y,
     return result;
 }
 
+/* Classify exactly straight SDF regions using the SAME clamped-radius qx/qy
+ * as C18GlassRoundedRectSDF. 1 depends only on x, 2 only on y, 0 is a corner.
+ * Preserve the SDF's strict x tie-break; do not quantize coordinates or infer
+ * symmetry from rounded pixel positions. */
+static inline unsigned C18GlassRoundedRectAxis(double qx, double qy) {
+    if (qy <= 0.0 && qx > qy) return 1;
+    if (qx <= 0.0 && qy >= qx) return 2;
+    return 0;
+}
+
 /* Exact area of the inside half-plane through a unit square pixel.
  * distance is in PIXELS; normals are normalized defensively. This is the
  * reference ngRimCoverage formula, including axis-aligned/zero-normal guards. */

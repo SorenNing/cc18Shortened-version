@@ -94,8 +94,9 @@ print('GLASS_INTEGRATION_SOURCE_OK (not UIKit runtime verification)')
 
 # Lock the three ported raster effects separately from the configurable tint.
 import hashlib
-assert hashlib.sha256(renderer[renderer.index('static double C18GlowProfile'):renderer.index('static dispatch_queue_t C18RasterQueue')].encode()).hexdigest()=='fcdae3a835aac4b5f18f98aa42c08e5fd23f882315833ff0b80123dbc2ecddb9'
-assert 'colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.15' in renderer
+assert 'static C18EdgePixel C18EvaluateEdge' in renderer and 'C18GlassRoundedRectAxis' in (root/'C18GlassMath.h').read_text()
+assert 'C18RenderShadow' in renderer and 'BYTE_EXACT_PRODUCTION_OK' in (root/'tools/test_glass_performance.py').read_text()
+assert 'colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.25' in renderer
 assert 'tint.backgroundColor=[UIColor colorWithWhite:0.40 alpha:' not in host
 for name,call in [('Slider','C18GlassVisitSlider(view,scope,seen)'),('Connectivity','C18GlassVisitConnectivity(view,scope,seen)'),('Panels','C18GlassVisitPanels(shell,shellRoot,seen)')]:
     assert '#include "C18Glass'+name+'.inc"' in host and call in host
@@ -141,7 +142,7 @@ assert 'C18LookupCachedRaster' in renderer and 'C18CacheEntries = 32' in rendere
 assert 'C18GlassSuppressSurface' in host and 'p.clipsToBounds=NO' in host
 print('ALL_MODULES_EDGE_FLASH_AND_TINT_OK')
 
-assert 'C18GlowProfile(depth / 1.05, s.dark) * (1.30 * 1.40)' in renderer
+assert 'C18GlowProfile(depth / 1.05, dark) * (1.30 * 1.40)' in renderer
 assert 'colorWithRed:0.46 green:0.44 blue:0.41 alpha:0.15' in renderer
 assert '@[_tintLayer,_neutralTintLayer,_warmTintLayer]' in renderer
 assert '_warmTintLayer.hidden=YES' in renderer
