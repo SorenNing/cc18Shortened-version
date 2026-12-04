@@ -120,7 +120,7 @@ static BOOL C18RenderEdges(C18GlassRequest *request, C18GlassRaster *raster) {
             double level = 0;
             if (inside > 0) {
                 const double depth = fmax(-d, 0);
-                level = C18GlowProfile(depth, s.dark) * 1.30 * pow(ny2, 0.8) * inside;
+                level = C18GlowProfile(depth / 1.05, s.dark) * (1.30 * 1.40) * pow(ny2, 0.8) * inside;
                 if (ny < 0) {
                     const double t = (depth - 33) / 18;
                     a += 0.016 * exp(-t * t) * ny2 * inside;
@@ -309,7 +309,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     C18GlassSpec _desiredSpec, _installedSpec;
     NSString *_desiredKey, *_installedKey, *_attemptedKey;
     CFAbsoluteTime _lastChange;
-    BOOL _flushScheduled, _glassContinuousCorners, _followingTransition;
+    BOOL _flushScheduled, _glassContinuousCorners, _followingTransition, _installedCompact;
 }
 @property(nonatomic, readwrite) BOOL ready;
 - (void)c18Setup;
@@ -320,6 +320,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
 - (void)c18FlushNow:(BOOL)immediate;
 - (void)c18Preview:(C18GlassSpec)spec;
 - (void)c18RetargetRaster:(C18GlassSpec)spec;
+- (BOOL)c18InstallCompact:(C18GlassSpec)spec key:(NSString *)key;
 - (void)c18LayoutTints:(CGRect)body radius:(CGFloat)radius;
 - (void)c18Schedule;
 - (void)c18Flush;
@@ -364,7 +365,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     _material.hidden = YES;
     [self addSubview:_material];
     _tintLayer=[CALayer layer];
-    _tintLayer.backgroundColor=[UIColor colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.10].CGColor;
+    _tintLayer.backgroundColor=[UIColor colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.15].CGColor;
     _tintLayer.hidden=YES;
     [self.layer addSublayer:_tintLayer];
     _neutralTintLayer=[CALayer layer];
@@ -437,17 +438,22 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     NSString *key=C18SpecKey(spec);
     _desiredSpec=spec;
     _desiredKey=key;
+    // Repeated display samples at the same radius/size must not replace an
+    // image or re-run the renderer. The body still follows bounds.origin.
+    if (_installedRaster && [_installedKey isEqualToString:key]) {
+        if (_installedCompact) [self c18RetargetRaster:spec];
+        else [self c18Install:_installedRaster spec:spec key:key];
+        return;
+    }
     C18GlassRaster *cached=C18LookupCachedRaster(key);
-    if (cached) {
-        [self c18Install:cached spec:spec key:key];
-        return;
-    }
-    if (_installedRaster) {
-        [self c18RetargetRaster:spec];
-        [self c18SetReady:YES];
-        return;
-    }
-    [self c18Preview:spec];
+    if (cached) { [self c18Install:cached spec:spec key:key]; return; }
+    // The old implementation stretched the last bitmap with its old radius,
+    // then snapped back to a different contour when the final raster arrived.
+    // Build a bounded sprite with the CURRENT radius, preserving optical scale.
+    if ([self c18InstallCompact:spec key:key]) return;
+    // Allocation failure: keep the last composite, never hide its real effects.
+    if (_installedRaster) [self c18RetargetRaster:spec];
+    else [self c18Preview:spec];
     [self c18SetReady:YES];
 }
 - (void)endTransitionGeometry {
@@ -457,7 +463,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     // Force the final raster now; keep the full composite until it arrives.
     _attemptedKey=nil;
     [self c18RefreshGeometry];
-    [self c18ScheduleImmediate:YES];
+    if (![_installedKey isEqualToString:_desiredKey]) [self c18ScheduleImmediate:YES];
     [self setNeedsLayout];
 }
 
@@ -553,7 +559,8 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     }
     if ([_installedKey isEqualToString:key] && _installedRaster) {
         /* Bounds-origin/position changes reuse the same pixels. */
-        [self c18Install:_installedRaster spec:spec key:key];
+        if (_installedCompact) [self c18RetargetRaster:spec];
+        else [self c18Install:_installedRaster spec:spec key:key];
         return;
     }
     C18GlassRaster *cached = C18LookupCachedRaster(key);
@@ -570,6 +577,31 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     else [self c18Preview:spec];
     [self c18SetReady:YES];
     [self c18ScheduleImmediate:(!_installedRaster || sameGeometry)];
+}
+
+// The global LRU is lock-protected. Render only the small optical sprite on
+// an active transition, without dispatching (and discarding) obsolete frames.
+// No lower sampling scale or weaker vector glow/shadow is substituted.
+- (BOOL)c18InstallCompact:(C18GlassSpec)target key:(NSString *)key {
+    C18GlassSpec source=target;
+    source.width=C18GlassCompactExtent(target.width,target.radius,target.scale,target.shadowScale);
+    source.height=C18GlassCompactExtent(target.height,target.radius,target.scale,target.shadowScale);
+    source.edgeWidth=(size_t)ceil((source.width+2*C18EdgeMargin)*source.scale);
+    source.edgeHeight=(size_t)ceil((source.height+2*C18EdgeMargin)*source.scale);
+    source.shadowWidth=(size_t)ceil((source.width+2*C18ShadowMargin)*source.shadowScale);
+    source.shadowHeight=(size_t)ceil((source.height+2*C18ShadowMargin)*source.shadowScale);
+    C18GlassRequest *request=[C18GlassRequest new];
+    request.spec=source; request.key=C18SpecKey(source);
+    C18GlassRaster *raster=C18CachedRaster(request);
+    if (!raster) return NO;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    _desiredKey=request.key;
+    [self c18Install:raster spec:source key:request.key];
+    _desiredKey=key; _desiredSpec=target;
+    _installedCompact=YES; _installedKey=key;
+    [self c18RetargetRaster:target];
+    [CATransaction commit];
+    return YES;
 }
 
 - (void)c18LayoutTints:(CGRect)body radius:(CGFloat)radius {
@@ -603,8 +635,10 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     CGRect edges=CGRectMake(origin.x-C18EdgeMargin,origin.y-C18EdgeMargin,
                            s.width+2*C18EdgeMargin,s.height+2*C18EdgeMargin);
     _shadeLayer.frame=_glowLayer.frame=edges;
-    x=C18GlassStretchInset(old.width,old.radius,C18ShadowMargin,old.shadowScale);
-    y=C18GlassStretchInset(old.height,old.radius,C18ShadowMargin,old.shadowScale);
+    x=MIN((old.radius+12+C18ShadowMargin)/(old.width+2*C18ShadowMargin),
+          0.5-0.5/MAX(old.shadowWidth,1));
+    y=MIN((old.radius+12+C18ShadowMargin)/(old.height+2*C18ShadowMargin),
+          0.5-0.5/MAX(old.shadowHeight,1));
     _shadowLayer.contentsCenter=CGRectMake(x,y,1-2*x,1-2*y);
     _shadowLayer.frame=CGRectMake(origin.x-C18ShadowMargin,origin.y-C18ShadowMargin,
                                   s.width+2*C18ShadowMargin,s.height+2*C18ShadowMargin);
@@ -747,6 +781,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     _shadowLayer.hidden = _shadeLayer.hidden = _glowLayer.hidden = NO;
     [CATransaction commit];
     _installedRaster = raster;
+    _installedCompact = NO;
     _installedKey = key;
     _installedSpec = s;
     /* Full-layer atomic installation precedes the observable readiness event.

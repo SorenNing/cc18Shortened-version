@@ -51,6 +51,7 @@ static NSHashTable<UIView *> *c18SliderAnimating;
 static CADisplayLink *c18SliderLink;
 static NSUInteger c18SliderGeneration;
 static CFTimeInterval c18SliderDeadline;
+static CFTimeInterval c18SliderArmUntil;
 static void C18SliderAlignLayer(UIView *slider, C18SliderSelection *selection, BOOL livePresentation);
 
 static void C18SliderStopObserving(void) {
@@ -76,19 +77,25 @@ static void C18SliderAlignLayer(UIView *slider, C18SliderSelection *selection, B
         !isfinite(layer.position.x) || !isfinite(layer.position.y)) return;
     CGFloat radius=layer.cornerRadius>0 ? layer.cornerRadius : C18GlassNativeRadius(anchor);
     if (!isfinite(radius)) radius=0;
+    CGRect geometry=binding.inside ? (CGRect){CGPointZero,layer.bounds.size} : layer.bounds;
     if (livePresentation) {
-        if (!CGRectEqualToRect(glass.bounds,layer.bounds) || fabs(glass.glassCornerRadius-radius)>=0.5 || !glass.ready) {
+        if (!CGRectEqualToRect(glass.bounds,geometry) || fabs(glass.glassCornerRadius-radius)>=0.01 || !glass.ready) {
             selection.followingGeometry=YES;
-            [glass followTransitionBounds:layer.bounds radius:radius];
+            [glass followTransitionBounds:geometry radius:radius];
         }
-    } else if (selection.followingGeometry || !CGRectEqualToRect(glass.bounds,layer.bounds) ||
+    } else if (selection.followingGeometry || !CGRectEqualToRect(glass.bounds,geometry) ||
                fabs(glass.glassCornerRadius-radius)>=0.01 || !glass.ready) {
         // Commit final bounds and radius in a single geometry handoff, not
         // two setters that can start independent intermediate raster requests.
-        [glass followTransitionBounds:layer.bounds radius:radius];
+        [glass followTransitionBounds:geometry radius:radius];
         [glass endTransitionGeometry];
     }
-    if (!binding.inside && glass.superview==anchor.superview) {
+    if (binding.inside) {
+        // Child already inherits the anchor transform; never apply it twice.
+        glass.layer.transform=CATransform3DIdentity;
+        glass.layer.anchorPoint=CGPointMake(0.5,0.5);
+        glass.layer.position=CGPointMake(CGRectGetMidX(layer.bounds),CGRectGetMidY(layer.bounds));
+    } else if (glass.superview==anchor.superview) {
         glass.layer.anchorPoint=layer.anchorPoint;
         glass.layer.position=layer.position;
         glass.layer.transform=layer.transform;
@@ -117,7 +124,7 @@ static void C18SliderAlignLayer(UIView *slider, C18SliderSelection *selection, B
             [c18SliderAnimating removeObject:slider];
             continue;
         }
-        BOOL moving=anchor.layer.animationKeys.count>0 || C18GlassLayerInFlight(anchor.layer);
+        BOOL moving=CACurrentMediaTime()<c18SliderArmUntil || C18GlassChainInFlight(anchor);
         selection.settledFrames=C18GlassSettledFrames((unsigned)selection.settledFrames,YES,moving);
         if (selection.settledFrames>=2) {
             C18SliderAlignLayer(slider,selection,NO);
@@ -142,7 +149,7 @@ static void C18SliderSyncGeometry(UIView *slider) {
     NSUInteger generation=C18FivePresentationGeneration();
     if (!generation) return;
     [CATransaction begin]; [CATransaction setDisableActions:YES];
-    BOOL animating=anchor.layer.animationKeys.count>0 || C18GlassLayerInFlight(anchor.layer) ||
+    BOOL animating=CACurrentMediaTime()<c18SliderArmUntil || C18GlassChainInFlight(anchor) ||
         [c18SliderAnimating containsObject:slider];
     if (animating) {
         if (c18SliderLink && c18SliderGeneration!=generation) C18SliderStopObserving();
@@ -227,7 +234,9 @@ static void C18SliderTrack(UIView *slider, UIView *scope, NSMutableSet<UIView *>
         objc_setAssociatedObject(slider,&c18SliderSelectionKey,selection,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     selection.binding=binding;
-    if (selection.followingGeometry || anchor.layer.animationKeys.count) C18SliderSyncGeometry(slider);
+    // Always sample newly bound/reparented tracks. Animation keys may not exist
+    // yet inside UIView's animation block, and may live on a parent rotor.
+    C18SliderSyncGeometry(slider);
     if (!inside) return;
     // The glass is below all native subviews. Never clear a slider layer's
     // mask, contents, filters or opacity. Release only the color we own.
@@ -276,6 +285,24 @@ static void C18SliderRefreshOwner(UIView *owner) {
     NSMutableSet<UIView *> *seen=[NSMutableSet set];
     C18GlassVisitSlider(owner,owner,seen);
     [CATransaction commit];
+}
+
+static BOOL C18SliderObservedAnchor(UIView *anchor) {
+    for (UIView *slider in c18SliderAnimating.allObjects) {
+        C18SliderSelection *s=objc_getAssociatedObject(slider,&c18SliderSelectionKey);
+        if (s.binding.anchor==anchor) return YES;
+    }
+    return NO;
+}
+
+static void C18SliderBeginShellTransition(id shell,id module) {
+    if (!NSThread.isMainThread || shell!=C18FiveLiveShell()) return;
+    UIView *owner=C18FiveObject(module,sel_registerName("contentView"));
+    if (!C18GlassIs(owner,"C18BrightnessView") && !C18GlassIs(owner,"C18VolumeView")) return;
+    // Cover transaction commit and the native's first layout turn; no visual
+    // delay is added. The display link samples from the start, before keys exist.
+    c18SliderArmUntil=CACurrentMediaTime()+0.12;
+    C18SliderRefreshOwner(owner);
 }
 
 static IMP c18SliderLayoutOriginal[2];

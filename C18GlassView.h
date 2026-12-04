@@ -7,9 +7,10 @@ NS_ASSUME_NONNULL_BEGIN
  * All UIKit use, including property access, must occur on the main thread.
  * The caller retains its original background until ready becomes YES. ready is
  * KVO-observable; it becomes NO on invalid geometry, failure, or detachment.
- * Cold preparation is asynchronous after 120ms of stable geometry. Changes
- * notify the binding through readinessChanged.
- * Material is UIBlurEffectStyleLight, with no forced trait style or tint.
+ * Cold preparation is asynchronous. Active transitions use a bounded sprite
+ * rendered at the current radius and sampling scale, rather than an old contour.
+ * Changes notify the binding through readinessChanged.
+ * Material is UIBlurEffectStyleLight with three independently owned tint layers.
  */
 API_AVAILABLE(ios(13.0))
 @interface C18GlassView : UIView
@@ -26,7 +27,7 @@ API_AVAILABLE(ios(13.0))
 - (void)endTransitionGeometry;
 
 /** YES only after the Light material and decorative layers are installed.
- * After the initial raster, a vector preview follows active resizing.
+ * After the initial raster, a current-radius optical sprite follows active resizing.
  * Never signals readiness from init.
  * An oversized or failed raster leaves this NO; the host background is untouched.
  */

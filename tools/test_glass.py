@@ -70,7 +70,7 @@ int main(void){
  assert(C18GlassStretchInset(60,30,2,0)==0);
  // Capsule stretch keeps each end cap and rim at its source thickness.
  double cap=C18GlassStretchInset(200,30,2,3);
- assert(near(cap*204,32));
+ assert(near(cap*204,152/3.0+2));
  printf("GLASS_GEOMETRY_OK %u cases\n",cases);
 }
 '''
@@ -94,8 +94,8 @@ print('GLASS_INTEGRATION_SOURCE_OK (not UIKit runtime verification)')
 
 # Lock the three ported raster effects separately from the configurable tint.
 import hashlib
-assert hashlib.sha256(renderer[renderer.index('static double C18GlowProfile'):renderer.index('static dispatch_queue_t C18RasterQueue')].encode()).hexdigest()=='b3aac6b60c418a848421ab823b4987ad3d6918cdf671106eb432c6d8443a7bf6'
-assert 'colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.10' in renderer
+assert hashlib.sha256(renderer[renderer.index('static double C18GlowProfile'):renderer.index('static dispatch_queue_t C18RasterQueue')].encode()).hexdigest()=='fcdae3a835aac4b5f18f98aa42c08e5fd23f882315833ff0b80123dbc2ecddb9'
+assert 'colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.15' in renderer
 assert 'tint.backgroundColor=[UIColor colorWithWhite:0.40 alpha:' not in host
 for name,call in [('Slider','C18GlassVisitSlider(view,scope,seen)'),('Connectivity','C18GlassVisitConnectivity(view,scope,seen)'),('Panels','C18GlassVisitPanels(shell,shellRoot,seen)')]:
     assert '#include "C18Glass'+name+'.inc"' in host and call in host
@@ -141,7 +141,7 @@ assert 'C18LookupCachedRaster' in renderer and 'C18CacheEntries = 32' in rendere
 assert 'C18GlassSuppressSurface' in host and 'p.clipsToBounds=NO' in host
 print('ALL_MODULES_EDGE_FLASH_AND_TINT_OK')
 
-assert '1.30 * pow(ny2, 0.8)' in renderer
+assert 'C18GlowProfile(depth / 1.05, s.dark) * (1.30 * 1.40)' in renderer
 assert 'colorWithRed:0.46 green:0.44 blue:0.41 alpha:0.15' in renderer
 assert '@[_tintLayer,_neutralTintLayer,_warmTintLayer]' in renderer
 assert '_warmTintLayer.hidden=YES' in renderer
@@ -160,7 +160,22 @@ assert 'C18MediaStop();' not in finish and 'C18MediaFinishing=YES' in finish
 assert 'C18MediaSettledFrames>=2' in host
 assert 'C18GlassSettledFrames' in host and 'C18GlassSettledFrames' in slider
 assert 'CACurrentMediaTime()+0.6' not in slider
-assert 'anchor.layer.animationKeys.count>0 || C18GlassLayerInFlight(anchor.layer)' in slider
+assert 'C18GlassChainInFlight(anchor)' in slider
 stop=slider.split('static void C18SliderStopObserving(void) {',1)[1].split('static void C18SliderAlignLayer(',1)[0]
 assert stop.index('C18SliderAlignLayer(slider,selection,NO)') < stop.index('if (selection.followingGeometry)')
 print('MEDIA_SLIDER_SETTLED_HANDOFF_OK (production helper execution + source guards)')
+
+compact=renderer.split('- (BOOL)c18InstallCompact:(C18GlassSpec)target',1)[1].split('- (void)c18LayoutTints:',1)[0]
+assert 'source=target' in compact and 'C18GlassCompactExtent' in compact
+assert 'source.radius=' not in compact and 'source.scale=' not in compact
+assert '[self c18InstallCompact:spec key:key]' in follow
+assert '_installedCompact' in renderer
+assert 'C18SliderBeginShellTransition(shell,module);' in host
+expand=host.split('static void C18GlassExpand(',1)[1].split('// The native animator',1)[0]
+assert expand.index('C18SliderBeginShellTransition')<expand.index('if (expandOriginal)')
+assert 'C18GlassGeometryAnimation' in host and 'v=v.superview' in host
+assert 'C18SliderObservedAnchor(anchor)' in host
+assert '(CGRect){CGPointZero,layer.bounds.size}' in slider
+assert 'glass.layer.position=CGPointMake(CGRectGetMidX(layer.bounds),CGRectGetMidY(layer.bounds))' in slider
+assert 'glass.layer.transform=CATransform3DIdentity' in slider
+print('PRECOMMIT_PARENT_CHAIN_CURRENT_RADIUS_OK (not device)')

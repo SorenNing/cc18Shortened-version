@@ -71,6 +71,32 @@ static id C18GlassIvar(id object, const char *name) {
     const char *type=ivar ? ivar_getTypeEncoding(ivar) : NULL;
     return type && type[0]=='@' && type[1]!='?' ? object_getIvar(object,ivar) : nil;
 }
+// Only geometry animations should extend the contour observer. An unrelated
+// opacity or decorative looping animation must not keep it alive forever.
+static BOOL C18GlassGeometryAnimation(CAAnimation *animation) {
+    if ([animation isKindOfClass:CAAnimationGroup.class]) {
+        for (CAAnimation *child in ((CAAnimationGroup *)animation).animations)
+            if (C18GlassGeometryAnimation(child)) return YES;
+        return NO;
+    }
+    if (![animation isKindOfClass:CAPropertyAnimation.class]) return NO;
+    NSString *key=((CAPropertyAnimation *)animation).keyPath;
+    for (NSString *prefix in @[@"bounds",@"position",@"anchorPoint",@"transform",@"cornerRadius"])
+        if ([key isEqual:prefix] || [key hasPrefix:[prefix stringByAppendingString:@"."]]) return YES;
+    return NO;
+}
+// Native expansion animates the rotor/content/ScaledHost, not necessarily
+// the material itself. A leaf-only test can stop before an ancestor starts.
+static BOOL C18GlassChainInFlight(UIView *anchor) {
+    UIView *root=C18GlassIvar(C18FiveLiveShell(),"_root");
+    for (UIView *v=anchor; v; v=v.superview) {
+        if (C18GlassLayerInFlight(v.layer)) return YES;
+        for (NSString *key in v.layer.animationKeys)
+            if (C18GlassGeometryAnimation([v.layer animationForKey:key])) return YES;
+        if (v==root) break;
+    }
+    return NO;
+}
 static BOOL C18GlassVisibleInModule(UIView *view, UIView *module) {
     if (!view.window || !module.window || view.window!=module.window) return NO;
     for (UIView *v=view; v; v=v.superview) {
@@ -95,6 +121,8 @@ static void C18MediaStop(void);
 static void C18GlassQueueRefresh(void);
 static void C18SliderStopObserving(void);
 static void C18SliderRefreshOwner(UIView *owner);
+static void C18SliderBeginShellTransition(id shell, id module);
+static BOOL C18SliderObservedAnchor(UIView *anchor);
 static BOOL C18MediaAlign(C18GlassBinding *binding);
 static void C18GlassRestoreMask(C18GlassBinding *b) {
     if (b.ownsMask && b.blank && b.anchor.layer.mask==b.blank)
@@ -277,7 +305,7 @@ static void C18GlassBind(UIView *anchor, UIView *module, BOOL replace, BOOL insi
     b.glass.glassContinuousCorners=[anchor.layer.cornerCurve isEqualToString:kCACornerCurveContinuous];
     // Never commit final model position/bounds on top of a live presentation sample.
     if (C18MediaAlign(b)) { C18GlassApplyVisibility(b); return; }
-    if (b.sliderTrack && !CGRectIsEmpty(b.glass.bounds) && (anchor.layer.animationKeys.count || C18GlassLayerInFlight(anchor.layer))) { C18GlassApplyVisibility(b); return; }
+    if (b.sliderTrack && !CGRectIsEmpty(b.glass.bounds) && (C18SliderObservedAnchor(anchor) || C18GlassChainInFlight(anchor))) { C18GlassApplyVisibility(b); return; }
     // Match the real affine geometry, not the bounding box after rotation;
     // a vertical slider may be hosted inside a rotated native rotor.
     if (inside) {
@@ -563,6 +591,8 @@ static void C18GlassRelayout(id shell,SEL cmd) {
     C18GlassRefreshLive();
 }
 static void C18GlassExpand(id shell,SEL cmd,id module) {
+    // Arm before native setters execute inside the still-uncommitted animator.
+    C18SliderBeginShellTransition(shell,module);
     if (expandOriginal) ((void(*)(id,SEL,id))expandOriginal)(shell,cmd,module);
     C18GlassRefreshLive();
 }
@@ -579,7 +609,7 @@ static BOOL C18MediaAlign(C18GlassBinding *binding) {
     binding.glass.layer.anchorPoint=native.anchorPoint;
     binding.glass.layer.position=native.position;
     if (!CGRectEqualToRect(binding.glass.bounds,native.bounds) ||
-        fabs(binding.glass.glassCornerRadius-native.cornerRadius)>=0.5 || !binding.glass.ready) {
+        fabs(binding.glass.glassCornerRadius-native.cornerRadius)>=0.01 || !binding.glass.ready) {
         [binding.glass followTransitionBounds:native.bounds radius:native.cornerRadius];
     }
     return YES;
@@ -616,12 +646,13 @@ static void C18MediaStop(void) {
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     C18MediaAlign(binding);
     C18MediaSettledFrames=C18GlassSettledFrames((unsigned)C18MediaSettledFrames,
-                                               C18MediaFinishing,C18GlassLayerInFlight(anchor.layer));
+                                               C18MediaFinishing,C18GlassChainInFlight(anchor));
     [CATransaction commit];
     if (C18MediaSettledFrames>=2) { C18MediaStop(); C18GlassRefreshLive(); }
 }
 @end
 static void C18GlassCollapse(id shell,SEL cmd) {
+    C18SliderBeginShellTransition(shell,C18GlassIvar(shell,"_expandedModule"));
     if (shell==C18FiveLiveShell() && !C18MediaLink) {
         id module=C18GlassIvar(shell,"_expandedModule");
         UIView *media=C18FiveObject(module,sel_registerName("contentView"));

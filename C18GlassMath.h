@@ -81,6 +81,17 @@ static inline unsigned C18GlassSettledFrames(unsigned frames, int eligible, int 
     return eligible && !moving ? (frames<2 ? frames+1 : 2) : 0;
 }
 
+/* A transition sprite needs the corners and the complete 150-pixel shade
+ * falloff, not the potentially huge empty middle of the target. Use the SAME
+ * radius and sampling scales as the target; never stretch an old radius. */
+static inline double C18GlassCompactExtent(double extent, double radius,
+                                           double scale, double shadowScale) {
+    if (!isfinite(extent) || !isfinite(radius) || !isfinite(scale) ||
+        !isfinite(shadowScale) || extent<=0 || scale<=0 || shadowScale<=0) return 0;
+    double cap=fmax(fmax(radius,152/scale),radius+12);
+    return fmin(extent,2*cap+2/fmin(scale,shadowScale));
+}
+
 /* Normalized cap inset: preserve corner and falloff pixels when a cached
  * raster is retargeted. Always leave at least one source pixel stretchable. */
 static inline double C18GlassStretchInset(double extent, double radius,
@@ -88,7 +99,7 @@ static inline double C18GlassStretchInset(double extent, double radius,
     if (!isfinite(extent) || !isfinite(radius) || !isfinite(margin) ||
         !isfinite(scale) || extent<=0 || margin<0 || scale<=0) return 0;
     double total=extent+2*margin;
-    double cap=fmax(fmax(radius,0),54/scale)+margin;
+    double cap=fmax(fmax(radius,0),152/scale)+margin;
     return C18GlassClamp(fmin(cap,(total-1/scale)*0.5)/total,0,0.5);
 }
 
