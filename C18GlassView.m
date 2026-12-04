@@ -391,16 +391,18 @@ static NSString *C18SpecKey(C18GlassSpec s) {
 }
 
 - (void)followTransitionBounds:(CGRect)bounds radius:(CGFloat)radius {
+    C18GlassSpec spec;
+    CGFloat scale=MAX(self.window.screen.scale,1);
+    BOOL dark=self.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark;
+    if (!self.window || !C18MakeSpec(bounds.size,radius,scale,dark,&spec)) return;
     if (!_followingTransition) {
         _followingTransition=YES;
         if (_activeRequest) atomic_store_explicit(&_activeRequest->cancelled, true, memory_order_relaxed);
         _desiredKey=nil; _attemptedKey=nil;
     }
     if (!CGRectEqualToRect(self.bounds,bounds)) [super setBounds:bounds];
-    C18GlassSpec spec;
-    CGFloat scale=MAX(self.window.screen.scale,1);
-    BOOL dark=self.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark;
-    if (C18MakeSpec(bounds.size,radius,scale,dark,&spec)) [self c18Preview:spec];
+    [self c18Preview:spec];
+    [self c18SetReady:YES];
 }
 - (void)endTransitionGeometry {
     if (!_followingTransition) return;

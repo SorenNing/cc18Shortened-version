@@ -19,8 +19,45 @@ static UITargetedPreview *C18GlassConnectivityPreview(id self, SEL cmd,
     parameters.visiblePath=[UIBezierPath bezierPathWithRoundedRect:source.bounds cornerRadius:radius];
     return native.target ? [[UITargetedPreview alloc] initWithView:source parameters:parameters target:native.target] : [[UITargetedPreview alloc] initWithView:source parameters:parameters];
 }
+static UIView *C18GlassRoundSurface(UIView *button) {
+    UIView *surface=C18GlassIvar(button,"_normalBackground");
+    if (![surface isKindOfClass:UIView.class] || surface.superview!=button ||
+        !C18GlassFiniteRect(surface.bounds) || surface.interactions.count ||
+        surface.gestureRecognizers.count || surface.isAccessibilityElement) return nil;
+    if (C18GlassIsMaterial(surface)) return C18GlassDedicatedMaterial(surface) ? surface : nil;
+    return surface.class==UIView.class && !surface.subviews.count ? surface : nil;
+}
+
+static void C18GlassBindRound(UIView *button, UIView *scope, NSMutableSet<UIView *> *seen) {
+    UIView *surface=C18GlassRoundSurface(button);
+    if (!surface) return;
+    CGFloat radius=MIN(surface.bounds.size.width,surface.bounds.size.height)*0.5;
+    C18GlassBind(surface,scope,YES,NO,radius,seen);
+}
+
+static IMP c18RoundStateOriginal;
+static void C18GlassRoundState(id self,SEL cmd,BOOL animated) {
+    ((void(*)(id,SEL,BOOL))c18RoundStateOriginal)(self,cmd,animated);
+    if (!NSThread.isMainThread || ![self window]) return;
+    UIView *button=self;
+    UIView *root=C18GlassIvar(C18FiveLiveShell(),"_root");
+    if (!root || ![button isDescendantOfView:root]) return;
+    UIView *scope=button.superview;
+    while (scope && !C18GlassIs(scope,"C18ConnectivityView")) scope=scope.superview;
+    if (!scope) return;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    C18GlassBindRound(button,scope,[NSMutableSet set]);
+    [CATransaction commit];
+}
+
 static void C18GlassInstallConnectivity(void) {
-    static BOOL installed[2];
+    static BOOL installed[2], roundInstalled;
+    Class round=objc_getClass("C18RoundButton");
+    SEL state=sel_registerName("updateForStateChangeAnimated:");
+    if (!roundInstalled && C18HookCanInstall(round,state,"v",@[@"B"])) {
+        roundInstalled=YES;
+        MSHookMessageEx(round,state,(IMP)C18GlassRoundState,&c18RoundStateOriginal);
+    }
     Class cls=objc_getClass("C18Tile");
     const char *names[]={"contextMenuInteraction:previewForHighlightingMenuWithConfiguration:",
                         "contextMenuInteraction:previewForDismissingMenuWithConfiguration:"};
@@ -47,23 +84,14 @@ static BOOL C18GlassVisitConnectivity(UIView *view, UIView *scope, NSMutableSet<
 
         BOOL round=C18GlassIs(node,"C18RoundButton");
         BOOL tile=C18GlassIs(node,"C18Tile");
-        if (round || tile) {
-            const char *ivar=round ? "_normalBackground" : "_material";
-            UIView *surface=C18GlassIvar(node,ivar);
-            if ([surface isKindOfClass:UIView.class] && surface!=node &&
-                [surface isDescendantOfView:node] && C18GlassFiniteRect(surface.bounds)) {
-                BOOL eligible=NO;
-                if (C18GlassIsMaterial(surface)) eligible=C18GlassDedicatedMaterial(surface);
-                else if (round && [surface class]==UIView.class && (surface.subviews.count==0 || (surface.subviews.count==1 && [surface.subviews.firstObject isKindOfClass:C18GlassView.class])) &&
-                         !surface.gestureRecognizers.count && !surface.isAccessibilityElement &&
-                         !surface.interactions.count) eligible=YES;
-                if (eligible) {
-                    // Sibling at the normal plate's existing z-order, below the selected
-                    // plate / glyph. Mask normal paint, not the button or its clips.
-                    CGFloat r=round ? MIN(surface.bounds.size.width,surface.bounds.size.height)*0.5 : surface.layer.cornerRadius;
-                    C18GlassBind(surface,scope,YES,NO,r,seen);
-                    visited=YES;
-                }
+        if (round) {
+            C18GlassBindRound(node,view,seen);
+            visited=YES;
+        } else if (tile) {
+            UIView *surface=C18GlassIvar(node,"_material");
+            if (C18GlassDedicatedMaterial(surface) && [surface isDescendantOfView:node]) {
+                C18GlassBind(surface,scope,YES,NO,surface.layer.cornerRadius,seen);
+                visited=YES;
             }
         }
         // Descend through native connectivity owners only. Stop at C18Tile and

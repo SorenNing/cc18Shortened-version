@@ -75,7 +75,7 @@ static CADisplayLink *C18MediaLink;
 static NSUInteger C18MediaGeneration;
 static CFTimeInterval C18MediaDeadline;
 static void C18MediaStop(void);
-static void C18MediaAlign(C18GlassBinding *binding);
+static BOOL C18MediaAlign(C18GlassBinding *binding);
 static void C18GlassRestoreMask(C18GlassBinding *b) {
     if (b.ownsMask && b.blank && b.anchor.layer.mask==b.blank)
         b.anchor.layer.mask=b.originalMask;
@@ -116,6 +116,11 @@ static void C18GlassApplyVisibility(C18GlassBinding *b) {
     }
     b.glass.hidden=a.hidden || !b.glass.ready;
     if (b.glass.layer.opacity!=a.layer.opacity) b.glass.layer.opacity=a.layer.opacity;
+    if (C18GlassIs(b.module,"C18ConnectivityView") && C18GlassIs(a.superview,"C18RoundButton")) {
+        [b.glass.layer removeAnimationForKey:@"c18.native.opacity"];
+        b.nativeOpacityAnimation=nil;
+        return;
+    }
     CAAnimation *animation=[a.layer animationForKey:@"opacity"];
     if (animation && animation!=b.nativeOpacityAnimation) {
         CAAnimation *copy=[animation copy];
@@ -140,8 +145,8 @@ static void C18GlassBind(UIView *anchor, UIView *module, BOOL replace, BOOL insi
     UIView *parent=inside ? anchor : anchor.superview;
     if (!parent || (!inside && !CATransform3DIsAffine(anchor.layer.transform))) return;
     C18GlassBinding *b=objc_getAssociatedObject(anchor,&bindingKey);
-    if (b && (b.replace!=replace || b.module!=module || b.inside!=inside)) {
-        C18GlassRestoreMask(b);
+    if (b) {
+        if (b.replace!=replace || b.inside!=inside) C18GlassRestoreMask(b);
         b.replace=replace; b.module=module; b.inside=inside;
     }
     [seen addObject:anchor];
@@ -174,6 +179,10 @@ static void C18GlassBind(UIView *anchor, UIView *module, BOOL replace, BOOL insi
         if (i!=NSNotFound && (i+1>=order.count || order[i+1]!=b.glass))
             [parent insertSubview:b.glass aboveSubview:anchor];
     }
+    b.shellRoot=C18GlassIvar(C18FiveLiveShell(),"_root");
+    b.glass.glassContinuousCorners=[anchor.layer.cornerCurve isEqualToString:kCACornerCurveContinuous];
+    // Never commit final model position/bounds on top of a live presentation sample.
+    if (C18MediaAlign(b)) { C18GlassApplyVisibility(b); return; }
     // Match the real affine geometry, not the bounding box after rotation;
     // a vertical slider may be hosted inside a rotated native rotor.
     if (inside) {
@@ -185,14 +194,10 @@ static void C18GlassBind(UIView *anchor, UIView *module, BOOL replace, BOOL insi
         if (!CGPointEqualToPoint(b.glass.layer.position,anchor.layer.position)) b.glass.layer.position=anchor.layer.position;
         if (b.glass.layer.zPosition!=anchor.layer.zPosition) b.glass.layer.zPosition=anchor.layer.zPosition;
     }
-    b.shellRoot=C18GlassIvar(C18FiveLiveShell(),"_root");
-    b.inside=inside;
     CGFloat nativeRadius=corner;
     if (nativeRadius<=0) nativeRadius=C18GlassNativeRadius(anchor);
     b.glass.glassCornerRadius=nativeRadius;
-    b.glass.glassContinuousCorners=[anchor.layer.cornerCurve isEqualToString:kCACornerCurveContinuous];
     C18GlassApplyVisibility(b);
-    C18MediaAlign(b);
 }
 
 static BOOL C18GlassSliderMaterial(UIView *view) {
@@ -290,6 +295,14 @@ static void C18GlassWalk(UIView *view, UIView *scope, BOOL slider,
     }
 }
 
+// The Now Playing artwork, ambient glow and routing layers are not plates.
+// Use the same _material in compact and expanded states, even after reparenting.
+static void C18GlassBindMedia(UIView *media, NSMutableSet<UIView *> *seen) {
+    UIView *surface=C18GlassIvar(media,"_material");
+    if (C18GlassDedicatedMaterial(surface) && [surface isDescendantOfView:media])
+        C18GlassBind(surface,media,YES,NO,surface.layer.cornerRadius,seen);
+}
+
 // Give the known uptime module one plate owner instead of walking every
 // nested material (including the two full-card CC18 wrapper candidates).
 static BOOL C18GlassVisitUptime(UIView *wrapper, UIView *content, NSMutableSet<UIView *> *seen) {
@@ -348,6 +361,10 @@ void C18GlassRefreshModules(id shell) {
             if (![wrapper isKindOfClass:UIView.class]) continue;
             // Expanded content can be reparented outside its module wrapper.
             UIView *content=C18FiveObject(wrapper,sel_registerName("contentView"));
+            if (C18GlassIs(content,"C18NowPlayingView")) {
+                if ([content isDescendantOfView:shellRoot]) C18GlassBindMedia(content,seen);
+                continue;
+            }
             if ([wrapper isDescendantOfView:shellRoot] && C18GlassVisitUptime(wrapper,content,seen)) continue;
             NSUInteger budget=4096;
             if ([wrapper isDescendantOfView:shellRoot]) C18GlassWalk(wrapper,wrapper,NO,seen,0,&budget);
@@ -402,7 +419,17 @@ static void C18GlassQueueRefresh(void) {
         if (c18Original##N) ((void(*)(id,SEL))c18Original##N)(view,cmd); \
         C18GlassQueueRefresh(); \
     }
-C18_GLASS_LAYOUT(0) C18_GLASS_LAYOUT(1) C18_GLASS_LAYOUT(2) C18_GLASS_LAYOUT(3)
+C18_GLASS_LAYOUT(0) C18_GLASS_LAYOUT(1) C18_GLASS_LAYOUT(3)
+static IMP c18Original2;
+static void c18Layout2(id view,SEL cmd) {
+    if (c18Original2) ((void(*)(id,SEL))c18Original2)(view,cmd);
+    if (!NSThread.isMainThread) return;
+    UIView *root=C18GlassIvar(C18FiveLiveShell(),"_root");
+    if (!root || ![view isDescendantOfView:root]) return;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    C18GlassBindMedia(view,[NSMutableSet set]);
+    [CATransaction commit];
+}
 C18_GLASS_LAYOUT(4) C18_GLASS_LAYOUT(5) C18_GLASS_LAYOUT(6) C18_GLASS_LAYOUT(7)
 C18_GLASS_LAYOUT(8) C18_GLASS_LAYOUT(9) C18_GLASS_LAYOUT(10) C18_GLASS_LAYOUT(11)
 C18_GLASS_LAYOUT(12) C18_GLASS_LAYOUT(13)
@@ -425,17 +452,18 @@ static void C18GlassExpand(id shell,SEL cmd,id module) {
 }
 // The native animator changes _material geometry in NowPlaying layout. Read
 // its presentation layer, not its already-final model bounds, during collapse.
-static void C18MediaAlign(C18GlassBinding *binding) {
+static BOOL C18MediaAlign(C18GlassBinding *binding) {
     UIView *media=C18MediaClosing;
     if (!media || binding.anchor!=C18GlassIvar(media,"_material") || binding.inside ||
-        !binding.anchor.superview || binding.anchor.superview!=binding.glass.superview) return;
+        !binding.anchor.superview || binding.anchor.superview!=binding.glass.superview) return NO;
     CALayer *native=binding.anchor.layer.presentationLayer ?: binding.anchor.layer;
     if (!C18GlassFiniteRect(native.bounds) || !isfinite(native.cornerRadius) ||
-        !isfinite(native.position.x) || !isfinite(native.position.y) || !CATransform3DIsAffine(native.transform)) return;
+        !isfinite(native.position.x) || !isfinite(native.position.y) || !CATransform3DIsAffine(native.transform)) return NO;
     binding.glass.layer.transform=native.transform;
     binding.glass.layer.anchorPoint=native.anchorPoint;
     binding.glass.layer.position=native.position;
     [binding.glass followTransitionBounds:native.bounds radius:native.cornerRadius];
+    return YES;
 }
 static void C18MediaStop(void) {
     UIView *anchor=C18GlassIvar(C18MediaClosing,"_material");
@@ -482,6 +510,8 @@ static void C18GlassFinish(id shell,SEL cmd,id module,BOOL animated) {
     if (finishOriginal) ((void(*)(id,SEL,id,BOOL))finishOriginal)(shell,cmd,module,animated);
     if (shell!=C18FiveLiveShell() || gen!=C18FivePresentationGeneration()) return;
     if (C18MediaLink) C18MediaStop();
+    UIView *content=C18FiveObject(module,sel_registerName("contentView"));
+    if (C18GlassIs(content,"C18NowPlayingView")) [content layoutIfNeeded];
     // Native has returned content to its compact parent. Resolve pending layout
     // on this module only, then discard expanded bindings absent in this pass.
     if ([module isKindOfClass:UIView.class]) [(UIView *)module layoutIfNeeded];

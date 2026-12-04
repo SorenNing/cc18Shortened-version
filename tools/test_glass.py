@@ -81,7 +81,21 @@ assert 'C18PanelRetainWhileAttached' in panels and 'C18PanelRetainWhileAttached(
 assert 'card.superview==host' in panels and 'C18PanelLast' not in panels
 connectivity=(root/'C18GlassConnectivity.inc').read_text()
 assert 'previewForDismissingMenuWithConfiguration:' in connectivity
-assert 'C18GlassBind(surface,scope,YES,NO,r,seen)' in connectivity
+assert 'C18GlassBind(surface,scope,YES,NO,radius,seen)' in connectivity
 assert 'C18GlassVisitUptime(wrapper,content,seen)' in host
 assert 'binding.anchor.layer.presentationLayer' in host and 'followTransitionBounds:' in renderer
 print('TRANSITION_SCOPES_AND_TINT_OK')
+
+# Targeted 1.0.4 paths: use the regular round-button plate after state updates
+# and one stable media anchor rather than visiting its wrappers and artwork.
+assert 'updateForStateChangeAnimated:' in connectivity and 'C18GlassRoundState' in connectivity
+assert 'C18GlassBindRound(button,scope,[NSMutableSet set]);' in connectivity
+assert 'if (C18MediaAlign(b)) { C18GlassApplyVisibility(b); return; }' in host
+assert host.index('if (C18MediaAlign(b))') < host.index('// Match the real affine geometry')
+assert 'if ([content isDescendantOfView:shellRoot]) C18GlassBindMedia(content,seen);' in host
+assert 'C18GlassBindRound(node,view,seen);' in connectivity
+assert host.index('C18GlassIs(b.module,"C18ConnectivityView")') < host.index('CAAnimation *animation=[a.layer')
+follow=renderer.split('- (void)followTransitionBounds:',1)[1].split('- (void)endTransitionGeometry',1)[0]
+assert follow.index('!C18MakeSpec(') < follow.index('[super setBounds:bounds]')
+assert follow.index('[self c18Preview:spec]') < follow.index('[self c18SetReady:YES]')
+print('ROUND_STATE_AND_MEDIA_HANDOFF_OK (source guards)')
