@@ -76,8 +76,10 @@ static void C18SliderAlignLayer(UIView *slider, C18SliderSelection *selection, B
     CGFloat radius=layer.cornerRadius>0 ? layer.cornerRadius : C18GlassNativeRadius(anchor);
     if (!isfinite(radius)) radius=0;
     if (livePresentation) {
-        selection.followingGeometry=YES;
-        [glass followTransitionBounds:layer.bounds radius:radius];
+        if (!CGRectEqualToRect(glass.bounds,layer.bounds) || fabs(glass.glassCornerRadius-radius)>=0.5 || !glass.ready) {
+            selection.followingGeometry=YES;
+            [glass followTransitionBounds:layer.bounds radius:radius];
+        }
     } else {
         if (!CGRectEqualToRect(glass.bounds,layer.bounds)) glass.bounds=layer.bounds;
         glass.glassCornerRadius=radius;

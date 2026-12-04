@@ -69,8 +69,8 @@ print('GLASS_INTEGRATION_SOURCE_OK (not UIKit runtime verification)')
 
 # Lock the three ported raster effects separately from the configurable tint.
 import hashlib
-assert hashlib.sha256(renderer[renderer.index('static double C18GlowProfile'):renderer.index('static dispatch_queue_t C18RasterQueue')].encode()).hexdigest()=='fa1cec03a711d627147e33d8d592505407010f12ccd9d0f41b60beef5c1e33d4'
-assert 'colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.35' in renderer
+assert hashlib.sha256(renderer[renderer.index('static double C18GlowProfile'):renderer.index('static dispatch_queue_t C18RasterQueue')].encode()).hexdigest()=='b3aac6b60c418a848421ab823b4987ad3d6918cdf671106eb432c6d8443a7bf6'
+assert 'colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.10' in renderer
 assert 'tint.backgroundColor=[UIColor colorWithWhite:0.40 alpha:' not in host
 for name,call in [('Slider','C18GlassVisitSlider(view,scope,seen)'),('Connectivity','C18GlassVisitConnectivity(view,scope,seen)'),('Panels','C18GlassVisitPanels(shell,shellRoot,seen)')]:
     assert '#include "C18Glass'+name+'.inc"' in host and call in host
@@ -98,7 +98,7 @@ assert 'C18GlassBindRound(node,view,seen);' in connectivity
 assert host.index('C18GlassIs(b.module,"C18ConnectivityView")') < host.index('CAAnimation *animation=[a.layer')
 follow=renderer.split('- (void)followTransitionBounds:',1)[1].split('- (void)endTransitionGeometry',1)[0]
 assert follow.index('!C18MakeSpec(') < follow.index('[super setBounds:bounds]')
-assert follow.index('[self c18Preview:spec]') < follow.index('[self c18SetReady:YES]')
+assert '[self c18Install:cached spec:spec key:key]' in follow and '_installedRaster' in follow
 print('ROUND_STATE_AND_MEDIA_HANDOFF_OK (source guards)')
 
 slider = (root/'C18GlassSlider.inc').read_text()
@@ -107,11 +107,13 @@ assert 'C18SliderSyncGeometry' in slider and 'C18SliderStopObserving' in host
 assert '_handleFluidSliderInteractionUpdate:' in slider and 'layoutElasticContentViews' in slider
 assert 'primarySlider' in slider and 'b.sliderTrack' in host
 assert 'C18GlassRefreshRound(view)' in host and 'C18MediaClosing==content && C18MediaLink' in host
-assert 'spec.continuous=_glassContinuousCorners;' in renderer
+assert 'spec.continuous=NO;' in renderer
 print('SLIDER_AND_FOUR_FIX_GUARDS_OK')
 
-assert 'colorWithWhite:0.40 alpha:0.20' in renderer and '_neutralTintLayer' in renderer
+assert 'colorWithWhite:0.40 alpha:0.35' in renderer and '_neutralTintLayer' in renderer
 assert 'kCACornerCurveCircular' in renderer and '_material.layer.cornerCurve=continuous' not in renderer
 assert 'C18LookupCachedRaster' in renderer and 'C18CacheEntries = 32' in renderer
 assert 'C18GlassSuppressSurface' in host and 'p.clipsToBounds=NO' in host
 print('ALL_MODULES_EDGE_FLASH_AND_TINT_OK')
+
+assert '1.30 * pow(ny2, 0.8)' in renderer

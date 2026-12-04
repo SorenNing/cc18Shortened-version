@@ -120,7 +120,7 @@ static BOOL C18RenderEdges(C18GlassRequest *request, C18GlassRaster *raster) {
             double level = 0;
             if (inside > 0) {
                 const double depth = fmax(-d, 0);
-                level = C18GlowProfile(depth, s.dark) * pow(ny2, 0.8) * inside;
+                level = C18GlowProfile(depth, s.dark) * 1.30 * pow(ny2, 0.8) * inside;
                 if (ny < 0) {
                     const double t = (depth - 33) / 18;
                     a += 0.016 * exp(-t * t) * ny2 * inside;
@@ -362,11 +362,11 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     _material.hidden = YES;
     [self addSubview:_material];
     _tintLayer=[CALayer layer];
-    _tintLayer.backgroundColor=[UIColor colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.35].CGColor;
+    _tintLayer.backgroundColor=[UIColor colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.10].CGColor;
     _tintLayer.hidden=YES;
     [self.layer addSublayer:_tintLayer];
     _neutralTintLayer=[CALayer layer];
-    _neutralTintLayer.backgroundColor=[UIColor colorWithWhite:0.40 alpha:0.20].CGColor;
+    _neutralTintLayer.backgroundColor=[UIColor colorWithWhite:0.40 alpha:0.35].CGColor;
     _neutralTintLayer.hidden=YES;
     [self.layer addSublayer:_neutralTintLayer];
     _resizeShadow=[CAShapeLayer layer];
@@ -420,20 +420,63 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     CGFloat scale=MAX(self.window.screen.scale,1);
     BOOL dark=self.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark;
     if (!self.window || !C18MakeSpec(bounds.size,radius,scale,dark,&spec)) return;
-    spec.continuous=_glassContinuousCorners;
+    spec.continuous=NO;
     if (!_followingTransition) {
         _followingTransition=YES;
         if (_activeRequest) atomic_store_explicit(&_activeRequest->cancelled, true, memory_order_relaxed);
         _desiredKey=nil; _attemptedKey=nil;
     }
+    _glassCornerRadius=spec.radius;
     if (!CGRectEqualToRect(self.bounds,bounds)) [super setBounds:bounds];
+    NSString *key=C18SpecKey(spec);
+    _desiredSpec=spec;
+    _desiredKey=key;
+    C18GlassRaster *cached=C18LookupCachedRaster(key);
+    if (cached) {
+        [self c18Install:cached spec:spec key:key];
+        return;
+    }
+    if (_installedRaster && _installedRaster->shade && _installedRaster->glow && _installedRaster->shadow) {
+        const CGPoint origin = self.bounds.origin;
+        const CGRect body = CGRectMake(origin.x + C18BodyInset, origin.y + C18BodyInset,
+                                       spec.width - 2 * C18BodyInset, spec.height - 2 * C18BodyInset);
+        const CGFloat innerRadius = MAX(spec.radius - C18BodyInset, 0);
+        const CGRect edges = CGRectMake(origin.x - C18EdgeMargin, origin.y - C18EdgeMargin,
+                                        spec.width + C18EdgeMargin * 2, spec.height + C18EdgeMargin * 2);
+        const CGRect shadowRect = CGRectMake(origin.x - C18ShadowMargin, origin.y - C18ShadowMargin,
+                                             spec.width + C18ShadowMargin * 2, spec.height + C18ShadowMargin * 2);
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        _material.frame = body;
+        _material.layer.cornerRadius = innerRadius;
+        _material.layer.cornerCurve = kCACornerCurveCircular;
+        _material.hidden = NO;
+        _tintLayer.frame = body;
+        _tintLayer.cornerRadius = innerRadius;
+        _tintLayer.cornerCurve = kCACornerCurveCircular;
+        _tintLayer.masksToBounds = YES;
+        _tintLayer.hidden = NO;
+        _neutralTintLayer.frame = body;
+        _neutralTintLayer.cornerRadius = innerRadius;
+        _neutralTintLayer.cornerCurve = kCACornerCurveCircular;
+        _neutralTintLayer.masksToBounds = YES;
+        _neutralTintLayer.hidden = NO;
+        _shadeLayer.frame = edges;
+        _glowLayer.frame = edges;
+        _shadowLayer.frame = shadowRect;
+        _resizeRim.hidden = _resizeShadow.hidden = YES;
+        _shadowLayer.hidden = _shadeLayer.hidden = _glowLayer.hidden = NO;
+        [CATransaction commit];
+        [self c18SetReady:YES];
+        return;
+    }
     [self c18Preview:spec];
     [self c18SetReady:YES];
 }
 - (void)endTransitionGeometry {
     if (!_followingTransition) return;
     _followingTransition=NO;
-    // A final layout is required even if the compact bounds equal the last sample.
+    [self c18RefreshGeometry];
     [self setNeedsLayout];
 }
 

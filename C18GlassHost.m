@@ -263,7 +263,7 @@ static void C18GlassBind(UIView *anchor, UIView *module, BOOL replace, BOOL insi
     b.glass.glassContinuousCorners=[anchor.layer.cornerCurve isEqualToString:kCACornerCurveContinuous];
     // Never commit final model position/bounds on top of a live presentation sample.
     if (C18MediaAlign(b)) { C18GlassApplyVisibility(b); return; }
-    if (b.sliderTrack && anchor.layer.animationKeys.count) { C18GlassApplyVisibility(b); return; }
+    if (b.sliderTrack && !CGRectIsEmpty(b.glass.bounds) && anchor.layer.animationKeys.count) { C18GlassApplyVisibility(b); return; }
     // Match the real affine geometry, not the bounding box after rotation;
     // a vertical slider may be hosted inside a rotated native rotor.
     if (inside) {
@@ -564,7 +564,10 @@ static BOOL C18MediaAlign(C18GlassBinding *binding) {
     binding.glass.layer.transform=native.transform;
     binding.glass.layer.anchorPoint=native.anchorPoint;
     binding.glass.layer.position=native.position;
-    [binding.glass followTransitionBounds:native.bounds radius:native.cornerRadius];
+    if (!CGRectEqualToRect(binding.glass.bounds,native.bounds) ||
+        fabs(binding.glass.glassCornerRadius-native.cornerRadius)>=0.5 || !binding.glass.ready) {
+        [binding.glass followTransitionBounds:native.bounds radius:native.cornerRadius];
+    }
     return YES;
 }
 static void C18MediaStop(void) {
