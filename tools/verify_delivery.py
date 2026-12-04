@@ -58,7 +58,7 @@ def verify():
                     assert struct.unpack_from('<3I',content,offset)==(0xfeedfacf,cpu,sub)
                     if name==folder+"C18ConnectivityFive.dylib":
                         part=content[offset:offset+size]
-                        for token in (b"C18GlassView", b"C18GlassRefreshModules", b"ControlCenterModuleBackground"):
+                        for token in (b"C18GlassView", b"C18GlassRefreshModules", b"ControlCenterModuleBackground", b"C18SliderColorLease", b"_finishSourceMenu", b"previewForHighlightingMenuWithConfiguration:"):
                             assert token in part, (name, sub, token)
                     subtypes.append(sub)
                 assert set(subtypes)=={0,0x80000002}, name

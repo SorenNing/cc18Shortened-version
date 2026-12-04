@@ -66,3 +66,12 @@ assert '_expandedModule' in host and 'ControlCenterModuleBackground' in host
 assert 'anchor.layer.mask==b.blank' in host
 assert 'MSHookMessageEx(materialClass' not in host
 print('GLASS_INTEGRATION_SOURCE_OK (not UIKit runtime verification)')
+
+# Lock the three ported raster effects separately from the configurable tint.
+import hashlib
+assert hashlib.sha256(renderer[renderer.index('static double C18GlowProfile'):renderer.index('static dispatch_queue_t C18RasterQueue')].encode()).hexdigest()=='fa1cec03a711d627147e33d8d592505407010f12ccd9d0f41b60beef5c1e33d4'
+assert 'alpha:0.16' in renderer and 'alpha:0.18' in host
+for name,call in [('Slider','C18GlassVisitSlider(view,scope,seen)'),('Connectivity','C18GlassVisitConnectivity(view,scope,seen)'),('Panels','C18GlassVisitPanels(shell,shellRoot,seen)')]:
+    assert '#include "C18Glass'+name+'.inc"' in host and call in host
+assert 'finishingCollapse=YES' in host
+print('SIX_FIX_INTEGRATION_AND_ORIGINAL_RASTERS_OK')
