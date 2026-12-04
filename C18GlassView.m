@@ -1,5 +1,6 @@
 #import "C18GlassView.h"
 #import "C18GlassMath.h"
+#import "C18GaussianBackdrop.h"
 #import <QuartzCore/QuartzCore.h>
 #import <dispatch/dispatch.h>
 #include <os/lock.h>
@@ -8,7 +9,8 @@
 #include <stdlib.h>
 
 /* Adapted visually from ning682/GlassPlatter, GlassPlatterView.swift.
- * CPU-only edge/shadow rasters; UIKit renders a plain Light blur.
+ * CPU-only edge/shadow rasters; UIKit Light plus an optional, module-local
+ * native Gaussian backdrop. No foreground-content or full-screen filter.
  * Every static helper is defined before its first use. */
 static const CGFloat C18BodyInset = 2.0 / 3.0;
 static const CGFloat C18EdgeMargin = 2.0;
@@ -302,6 +304,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
 
 @interface C18GlassView () {
     UIVisualEffectView *_material;
+    CALayer *_gaussianLayer;
     CALayer *_tintLayer, *_neutralTintLayer, *_warmTintLayer, *_shadowLayer, *_shadeLayer, *_glowLayer;
     CAShapeLayer *_resizeRim, *_resizeShadow;
     C18GlassRequest *_activeRequest;
@@ -364,6 +367,10 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     _material.layer.cornerCurve = kCACornerCurveCircular;
     _material.hidden = YES;
     [self addSubview:_material];
+    // Additional transparent backdrop only: no extra white tint and no capture
+    // of the module's labels, glyphs or value fill above this glass plate.
+    _gaussianLayer=C18CreateGaussianBackdrop();
+    if (_gaussianLayer) [self.layer insertSublayer:_gaussianLayer above:_material.layer];
     _tintLayer=[CALayer layer];
     _tintLayer.backgroundColor=[UIColor colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.15].CGColor;
     _tintLayer.hidden=YES;
@@ -516,6 +523,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _material.hidden = YES;
+    _gaussianLayer.hidden = YES;
     _tintLayer.hidden=YES;
     _neutralTintLayer.hidden=YES;
     _warmTintLayer.hidden=YES;
@@ -605,6 +613,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
 }
 
 - (void)c18LayoutTints:(CGRect)body radius:(CGFloat)radius {
+    C18LayoutGaussianBackdrop(_gaussianLayer,body,radius);
     for (CALayer *layer in @[_tintLayer,_neutralTintLayer,_warmTintLayer]) {
         layer.frame=body;
         layer.cornerRadius=radius;

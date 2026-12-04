@@ -11,6 +11,8 @@ NS_ASSUME_NONNULL_BEGIN
  * rendered at the current radius and sampling scale, rather than an old contour.
  * Changes notify the binding through readinessChanged.
  * Material is UIBlurEffectStyleLight with three independently owned tint layers.
+ * An optional transparent native Gaussian backdrop is confined to this plate;
+ * unsupported hosts keep Light. Configuration is not compositor verification.
  */
 API_AVAILABLE(ios(13.0))
 @interface C18GlassView : UIView

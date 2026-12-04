@@ -179,3 +179,23 @@ assert '(CGRect){CGPointZero,layer.bounds.size}' in slider
 assert 'glass.layer.position=CGPointMake(CGRectGetMidX(layer.bounds),CGRectGetMidY(layer.bounds))' in slider
 assert 'glass.layer.transform=CATransform3DIdentity' in slider
 print('PRECOMMIT_PARENT_CHAIN_CURRENT_RADIUS_OK (not device)')
+
+# Edit-mode outlines are NOT the optical rim or either accessory control.
+edit=host.split('static void C18GlassUpdateEditBorder(',1)[1].split('static void C18GlassBind(',1)[0]
+assert 'C18GlassIs(view,"C18EditBorderView")' in edit
+assert 'C18GlassSuppressSurface(C18GlassIvar(view,"_border"),active)' in edit
+assert '[view isDescendantOfView:root]' in edit
+assert 'C18GlassUpdateEditBorder(C18GlassIvar(wrapper,"_editBorder"))' in host
+assert 'C18GlassInstallEditBorders();' in host
+assert 'updateModuleBounds:cornerRadius:' in edit
+assert '@[@"{CGRect={CGPoint=dd}{CGSize=dd}}",@"d"]' in edit
+assert 'static BOOL installed[2];' in edit
+assert edit.index('installed[i]=YES;') < edit.index('MSHookMessageEx(')
+for forbidden in ('_closeBox','_resizeHandle','removeFromSuperview','setHidden:',
+                  'userInteractionEnabled','gestureRecognizers','borderWidth=','_glowLayer','_shadeLayer'):
+    assert forbidden not in edit,forbidden
+assert edit.index('editBorderWindowOriginal)(view,cmd)') < edit.index('C18GlassUpdateEditBorder(view);')
+cleanup=host.split('void C18GlassEndPresentation(void) {',1)[1].split('static void C18GlassQueueRefresh',1)[0]
+assert 'if (C18FiveIsPresented()) return;' in cleanup
+assert 'for (C18GlassSuppression *s in suppressions.allObjects) [s restore];' in cleanup
+print('EDIT_OUTLINE_ONLY_SCOPE_ABI_AND_RESTORE_GUARDS_OK (source guards, not device)')

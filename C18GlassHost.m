@@ -38,6 +38,7 @@ static Class materialClass;
 @property(nonatomic, strong) CALayer *blank;
 @property(nonatomic, strong) CALayer *originalMask;
 @property(nonatomic, strong) CAAnimation *nativeOpacityAnimation;
+@property(nonatomic, copy) void (^restoreOwnedAppearance)(void);
 @property(nonatomic, weak) UIView *shellRoot;
 @property(nonatomic, weak) UIView *panelHost;
 @property(nonatomic) BOOL ownsMask;
@@ -133,6 +134,8 @@ static void C18GlassRestoreMask(C18GlassBinding *b) {
 static void C18GlassDetach(C18GlassBinding *b) {
     if (!b) return;
     C18GlassRestoreMask(b);
+    if (b.restoreOwnedAppearance) b.restoreOwnedAppearance();
+    b.restoreOwnedAppearance=nil;
     b.glass.readinessChanged=nil;
     [b.glass removeFromSuperview];
     if (b.anchor) objc_setAssociatedObject(b.anchor,&bindingKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -237,6 +240,44 @@ static void C18GlassSuppressSurface(UIView *surface, BOOL suppress) {
         s.blank.bounds=CGRectZero; s.blank.contents=nil;
         surface.layer.mask=s.blank;
         s.ownsMask=(surface.layer.mask==s.blank);
+    }
+}
+
+#include "C18GlassArtwork.inc"
+
+// The edit outline is a dedicated, noninteractive drawing view. Its inner
+// _border is NOT the sibling close box or resize handle. Mask only that paint
+// surface; leave native layout, pulse state, accessory visibility and gestures
+// untouched. The shared suppression lifecycle restores our mask on dismissal.
+static void C18GlassUpdateEditBorder(UIView *view) {
+    if (!NSThread.isMainThread || !C18GlassIs(view,"C18EditBorderView")) return;
+    UIView *root=C18GlassIvar(C18FiveLiveShell(),"_root");
+    BOOL active=root && [view isDescendantOfView:root];
+    C18GlassSuppressSurface(C18GlassIvar(view,"_border"),active);
+}
+static IMP editBorderWindowOriginal, editBorderBoundsOriginal;
+static void C18GlassEditBorderWindow(UIView *view,SEL cmd) {
+    if (editBorderWindowOriginal) ((void(*)(id,SEL))editBorderWindowOriginal)(view,cmd);
+    C18GlassUpdateEditBorder(view);
+}
+static void C18GlassEditBorderBounds(UIView *view,SEL cmd,CGRect bounds,CGFloat radius) {
+    if (editBorderBoundsOriginal)
+        ((void(*)(id,SEL,CGRect,CGFloat))editBorderBoundsOriginal)(view,cmd,bounds,radius);
+    C18GlassUpdateEditBorder(view);
+}
+static void C18GlassInstallEditBorders(void) {
+    Class cls=objc_getClass("C18EditBorderView");
+    static BOOL installed[2];
+    const struct {const char *name; IMP hook; IMP *original; NSArray *types;} hooks[]={
+        {"didMoveToWindow",(IMP)C18GlassEditBorderWindow,&editBorderWindowOriginal,@[]},
+        {"updateModuleBounds:cornerRadius:",(IMP)C18GlassEditBorderBounds,&editBorderBoundsOriginal,
+            @[@"{CGRect={CGPoint=dd}{CGSize=dd}}",@"d"]}
+    };
+    for (NSUInteger i=0;i<2;i++) {
+        SEL sel=sel_registerName(hooks[i].name);
+        if (installed[i] || !C18HookCanInstall(cls,sel,"v",hooks[i].types)) continue;
+        installed[i]=YES;
+        MSHookMessageEx(cls,sel,hooks[i].hook,hooks[i].original);
     }
 }
 
@@ -382,12 +423,26 @@ static BOOL C18GlassCoveringSurface(UIView *surface, UIView *host) {
 #include "C18GlassSlider.inc"
 #include "C18GlassConnectivity.inc"
 
+#include "C18GlassOptions.inc"
+
 static void C18GlassWalk(UIView *view, UIView *scope, BOOL slider,
                         NSMutableSet<UIView *> *seen, NSUInteger depth, NSUInteger *budget) {
     if (!view || depth>32 || !*budget || [view isKindOfClass:C18GlassView.class] ||
         !C18GlassVisibleInModule(view,scope)) return;
     --*budget;
-    if (C18GlassVisitSlider(view,scope,seen)) return;
+    // Options visitor already owns these plates (or reserved selected native
+    // materials). Do not descend again and create a second nested plate.
+    if ([seen containsObject:view] && (C18GlassIsMaterial(view) ||
+        objc_getAssociatedObject(view,&c18OptionColorKey))) return;
+    if (C18GlassVisitSlider(view,scope,seen)) {
+        // The slider visitor owns its rail and intentionally stops normal
+        // traversal. Brightness's expanded options are siblings in its
+        // background controller; visit only their dedicated material plates.
+        if (C18GlassIs(view,"C18BrightnessView") || C18GlassIs(view,"C18VolumeView"))
+            C18GlassVisitBrightnessOptions(view,scope,seen);
+        return;
+    }
+    if (C18GlassIs(view,"C18ButtonModuleView")) C18GlassVisitBrightnessOptions(view,scope,seen);
     // Visit connectivity surfaces without skipping the outer platter or CC+ children.
     C18GlassVisitConnectivity(view,scope,seen);
     BOOL currentSlider=C18GlassSliderView(view);
@@ -430,9 +485,42 @@ static void C18GlassWalk(UIView *view, UIView *scope, BOOL slider,
     }
 }
 
+// These editor accessories are siblings of ordinary module contents. Their
+// native controls/gestures stay intact; only dedicated nested material plates
+// are routed through the same GlassPlatter visitor as the rest of the module.
+static void C18GlassVisitEditAccessories(UIView *module,UIView *root,NSMutableSet<UIView *> *seen) {
+    if (!C18GlassIs(module,"C18ModuleView") || !root || ![module isDescendantOfView:root]) return;
+    const char *names[]={"_closeBox","_resizeHandle"};
+    for (NSUInteger i=0;i<2;i++) {
+        UIView *accessory=C18GlassIvar(module,names[i]);
+        if (!accessory || !C18GlassVisibleInModule(accessory,module)) continue;
+        NSUInteger budget=512;
+        C18GlassWalk(accessory,module,NO,seen,0,&budget);
+        // System close-box implementations can use UIVisualEffectView rather
+        // than MTMaterialView. Only empty content backgrounds inside these
+        // two known accessories are eligible, never the glyph-bearing owner.
+        NSMutableArray<UIView *> *todo=[NSMutableArray arrayWithObject:accessory];
+        NSUInteger effectBudget=256;
+        while (todo.count && effectBudget--) {
+            UIView *node=todo.lastObject; [todo removeLastObject];
+            if ([node isKindOfClass:C18GlassView.class]) continue;
+            if ([node isKindOfClass:UIVisualEffectView.class]) {
+                UIVisualEffectView *effect=(UIVisualEffectView *)node;
+                if (!effect.contentView.subviews.count && !effect.isAccessibilityElement &&
+                    !effect.gestureRecognizers.count && C18GlassVisibleInModule(effect,module))
+                    C18GlassBind(effect,module,YES,NO,effect.layer.cornerRadius,seen);
+                continue;
+            }
+            if ([node isKindOfClass:UILabel.class] || [node isKindOfClass:UIImageView.class]) continue;
+            [todo addObjectsFromArray:[node.subviews copy]];
+        }
+    }
+}
+
 // The Now Playing artwork, ambient glow and routing layers are not plates.
 // Use the same _material in compact and expanded states, even after reparenting.
 static void C18GlassBindMedia(UIView *media, NSMutableSet<UIView *> *seen) {
+    C18GlassUpdateArtwork(media);
     UIView *surface=C18GlassIvar(media,"_material");
     if (C18GlassDedicatedMaterial(surface) && [surface isDescendantOfView:media])
         C18GlassBind(surface,media,YES,NO,surface.layer.cornerRadius,seen);
@@ -448,8 +536,12 @@ static BOOL C18GlassVisitUptime(UIView *wrapper, UIView *content, NSMutableSet<U
     if (inner && !inner.hidden && C18GlassCoveringSurface(inner,content)) { anchor=inner; scope=content; }
     else if (outer && !outer.hidden && C18GlassCoveringSurface(outer,wrapper)) { anchor=outer; scope=wrapper; }
     // Retire an older uptime overlay if the native wrapper switched owners.
+    UIView *closeBox=C18GlassIvar(wrapper,"_closeBox");
+    UIView *resizeHandle=C18GlassIvar(wrapper,"_resizeHandle");
     for (C18GlassBinding *binding in bindings.allObjects) {
         UIView *old=binding.anchor;
+        if (old && ((closeBox && [old isDescendantOfView:closeBox]) ||
+                    (resizeHandle && [old isDescendantOfView:resizeHandle]))) continue;
         if (old && old!=anchor && ([old isDescendantOfView:wrapper] ||
                                     [old isDescendantOfView:content])) C18GlassDetach(binding);
     }
@@ -487,13 +579,19 @@ void C18GlassRefreshModules(id shell) {
         }
         for (UIView *wrapper in modules) {
             if (![wrapper isKindOfClass:UIView.class]) continue;
+            // Also cover outlines already attached before our window hook ran.
+            C18GlassUpdateEditBorder(C18GlassIvar(wrapper,"_editBorder"));
             // Expanded content can be reparented outside its module wrapper.
             UIView *content=C18FiveObject(wrapper,sel_registerName("contentView"));
             if (C18GlassIs(content,"C18NowPlayingView")) {
                 if ([content isDescendantOfView:shellRoot]) C18GlassBindMedia(content,seen);
+                C18GlassVisitEditAccessories(wrapper,shellRoot,seen);
                 continue;
             }
-            if ([wrapper isDescendantOfView:shellRoot] && C18GlassVisitUptime(wrapper,content,seen)) continue;
+            if ([wrapper isDescendantOfView:shellRoot] && C18GlassVisitUptime(wrapper,content,seen)) {
+                C18GlassVisitEditAccessories(wrapper,shellRoot,seen);
+                continue;
+            }
             NSUInteger budget=4096;
             if ([wrapper isDescendantOfView:shellRoot]) C18GlassWalk(wrapper,wrapper,NO,seen,0,&budget);
             if ([content isKindOfClass:UIView.class] && content.window &&
@@ -531,6 +629,7 @@ void C18GlassEndPresentation(void) {
         for (C18GlassBinding *b in bindings.allObjects) C18GlassDetach(b);
         for (C18GlassSuppression *s in suppressions.allObjects) [s restore];
         [suppressions removeAllObjects];
+        C18GlassRestoreAllArtwork();
         [CATransaction commit];
     });
 }
@@ -722,6 +821,8 @@ void C18GlassInstall(void) {
     C18GlassInstallPanels();
     C18GlassInstallConnectivity();
     C18GlassInstallSliders();
+    C18GlassInstallEditBorders();
+    C18GlassInstallArtwork();
     SEL selector=@selector(layoutSubviews);
 #define C18_PAIR(N) {(IMP)c18Layout##N, &c18Original##N}
     const struct { IMP hook; IMP *original; } hooks[]={
