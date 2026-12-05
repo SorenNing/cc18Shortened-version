@@ -49,7 +49,7 @@ typedef struct {CGFloat width,height,radius,scale,shadowScale;size_t edgeWidth,e
 - (CGRect)frame{return _layer.frame;}
 - (void)setFrame:(CGRect)r{
  _layer.frame=r;
- _backdropSublayer.frame=(CGRect){CGPointZero,r.size};
+ _backdropSublayer.frame=CGRectMake(0,0,r.size.width,r.size.height);
 }
 - (BOOL)hidden{return _layer.hidden;}
 - (void)setHidden:(BOOL)v{_layer.hidden=v;}
@@ -193,7 +193,7 @@ int main(void){@autoreleasepool{
   glass.layer.anchorPoint=native.anchorPoint;glass.layer.position=native.position;
   CHECK([glass prepareNativeClockBounds:native.bounds radius:rTo]);
   CASpringAnimation *bsz=[CASpringAnimation animationWithKeyPath:@"bounds.size"];
-  CGSize dsz=CGSizeMake(from.size.width-to.size.width,from.size.height-to.size.height), zsz=CGSizeZero;
+  CGSize dsz=CGSizeMake(from.size.width-to.size.width,from.size.height-to.size.height), zsz=CGSizeMake(0,0);
   bsz.additive=YES;bsz.fromValue=[NSValue valueWithBytes:&dsz objCType:@encode(CGSize)];
   bsz.toValue=[NSValue valueWithBytes:&zsz objCType:@encode(CGSize)];
   bsz.mass=1;bsz.stiffness=stiff;bsz.damping=damp;bsz.duration=dur;bsz.beginTime=.1;bsz.fillMode=kCAFillModeBoth;bsz.removedOnCompletion=NO;

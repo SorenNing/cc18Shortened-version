@@ -103,7 +103,7 @@ int main(void){@autoreleasepool{
  CHECK(!C18SliderMapAnimation(rcol,C18SliderAnimationRadius,0,2.0/3,n,&ok)&&!ok);
  // Additive UIKit bounds.size spring with explicit zero target succeeds; nil target rejected.
  CASpringAnimation *asize=[CASpringAnimation animationWithKeyPath:@"bounds.size"];
- CGSize dsz=CGSizeMake(-80,-210), zsz=CGSizeZero;
+ CGSize dsz=CGSizeMake(-80,-210), zsz=CGSizeMake(0,0);
  asize.additive=YES;asize.fromValue=[NSValue valueWithBytes:&dsz objCType:@encode(CGSize)];
  asize.toValue=[NSValue valueWithBytes:&zsz objCType:@encode(CGSize)];
  asize.mass=1;asize.stiffness=471.9377;asize.damping=36.931;asize.duration=.4;
