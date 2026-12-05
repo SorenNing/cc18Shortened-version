@@ -104,29 +104,31 @@ assert 'fill.layer.cornerRadius = fillR' not in inc
 assert inc.count('C18HookCanInstall(') >= 12
 assert 'C18PillModuleIsHorizontalMinStrip' in inc
 
-# Unique CoreMaterial fullscreen backdrop recipe + redirect hook guards (avoids system modulesBackground cache)
+# Unique Light & Dark CoreMaterial fullscreen backdrop recipes + live switching guards
 backdrop_inc = (ROOT / 'C18GlassBackdrop.inc').read_text()
 assert '#include "C18GlassBackdrop.inc"' in host
 assert 'C18GlassInstallBackdropRecipe();' in host
 assert 'C18GlassEnsureShellBackdrop(shell);' in host
-assert 'c18DarkBackdrop' in backdrop_inc
+assert 'c18LightBackdrop' in backdrop_inc and 'c18DarkBackdrop' in backdrop_inc
+assert 'UIUserInterfaceStyleDark' in backdrop_inc
 assert 'materialViewWithRecipeNamed:inBundle:options:initialWeighting:scaleAdjustment:' in backdrop_inc
 assert 'object_setIvarWithStrongDefault' in backdrop_inc
-recipe = plistlib.loads((ROOT / 'Resources/c18DarkBackdrop.materialrecipe').read_bytes())
-assert recipe['materialSettingsVersion'] == 2
-base = recipe['baseMaterial']
-assert 'tinting' not in base
-mf = base['materialFiltering']
-assert abs(mf['blurRadius'] - 12.0) < 1e-9
-assert 'brightness' not in mf and 'luminanceValues' not in mf
-cm = mf['colorMatrix']
-for k in ('m11', 'm22', 'm33'):
-    assert abs(cm[k] - 0.38) < 1e-9
-assert abs(cm['m44'] - 1.0) < 1e-9
-for r in range(1, 5):
-    for c in range(1, 6):
-        k = f'm{r}{c}'
-        assert k in cm
-        if k not in ('m11', 'm22', 'm33', 'm44'):
-            assert abs(cm[k]) < 1e-9
-print(f'PILL_STRIP_RADIUS_OK cases={cases} (strip+slider+fill-mask+c18DarkBackdrop-redirect guards; not device)')
+for fname, expected_scale in (('c18LightBackdrop.materialrecipe', 0.38), ('c18DarkBackdrop.materialrecipe', 0.30)):
+    recipe = plistlib.loads((ROOT / 'Resources' / fname).read_bytes())
+    assert recipe['materialSettingsVersion'] == 2
+    base = recipe['baseMaterial']
+    assert 'tinting' not in base
+    mf = base['materialFiltering']
+    assert abs(mf['blurRadius'] - 12.0) < 1e-9
+    assert 'brightness' not in mf and 'luminanceValues' not in mf
+    cm = mf['colorMatrix']
+    for k in ('m11', 'm22', 'm33'):
+        assert abs(cm[k] - expected_scale) < 1e-9
+    assert abs(cm['m44'] - 1.0) < 1e-9
+    for r in range(1, 5):
+        for c in range(1, 6):
+            k = f'm{r}{c}'
+            assert k in cm
+            if k not in ('m11', 'm22', 'm33', 'm44'):
+                assert abs(cm[k]) < 1e-9
+print(f'PILL_STRIP_RADIUS_OK cases={cases} (strip+slider+fill-mask+dual-backdrop guards; not device)')

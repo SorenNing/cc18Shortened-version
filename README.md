@@ -1,6 +1,18 @@
-# CC18 八模块版 · 1.0.24 边缘发光、暗边与阴影统一提高 50%
+# CC18 八模块版 · 1.0.25 浅/深独立全屏背景与边缘光影阴影加宽约 30%
 
 独立仓库 `SorenNing/cc18Shortened-version`，以软件源 1.0 的 79 文件快照为基线，不含已撤回的圆角滑块测试版。原核心仍由 `Vendor/baseline-*.deb` 提供。
+
+## 1.0.25 浅/深色独立原生全屏背景 + 边缘发光/暗边/阴影加宽约 30%
+
+- **浅/深模式独立原生全屏背景（`Resources/c18LightBackdrop.materialrecipe`、`Resources/c18DarkBackdrop.materialrecipe`、`C18GlassBackdrop.inc`）**：
+  - 浅色模式：`c18LightBackdrop`（`blurRadius: 12.0`、`colorMatrix: 0.38×`、`zoom: 0.04`，零叠加底色）；
+  - 深色模式：`c18DarkBackdrop`（`blurRadius: 12.0`、`colorMatrix: 0.30×`、`zoom: 0.04`，比浅色略暗一小档，零叠加底色）；
+  - 创建期按当前外观自动选择配方，运行期切换深浅模式时在 `C18GlassEnsureShellBackdrop` 自动原地无重启切换。
+- **边缘发光、暗边、阴影统一加宽约 30%（`C18GlassView.m`）**：
+  - 边缘发光内侧过渡带由 `1.05×` 扩宽至 `1.35×`（保持 1.0.24 +50% 强度）；
+  - 暗边外圈暗环由 `1px / 2px` 扩宽至 `1.4px / 2.8px`（`d <= 4`），内侧柔暗带宽度同步 +30%（`18 → 23.5`、`35 → 45.5`）；
+  - 外投影与缩放预览阴影扩散半径由 `2.8pt` 提高至 `3.6pt`（保持 17pt 安全边距与 65 槽卷积核上限不越界）。
+- 同步更新光栅逐字节回归基准与双配方打包校验。
 
 ## 1.0.24 边缘发光、暗边与阴影整体提高 50%（× 1.50）
 

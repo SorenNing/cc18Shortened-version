@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE_VERSION = "1.0"
-VERSION = "1.0.24"
+VERSION = "1.0.25"
 CONTROL_VERSION_FIELD = re.compile(br"(?m)^Version:([^\r\n]*)")
 PACKAGE_ID = "com.ning.controlcenter18"
 LEGACY_PACKAGE_ID = "com.evgeniy558.controlcenter18"
@@ -227,17 +227,19 @@ def main():
             info.uname,info.gname="root","wheel"
             data[name]=(info,content)
             docs.add(name)
-        backdrop_recipe = prefix + 'Library/Application Support/ControlCenter18/Materials.bundle/c18DarkBackdrop.materialrecipe'
-        assert backdrop_recipe not in data, 'Unexpected preexisting c18DarkBackdrop.materialrecipe'
-        backdrop_plist = plistlib.loads((ROOT / 'Resources/c18DarkBackdrop.materialrecipe').read_bytes())
-        assert 'tinting' not in backdrop_plist.get('baseMaterial', {}), 'No tinting overlay in fullscreen recipe'
-        backdrop_bytes = plistlib.dumps(backdrop_plist, fmt=plistlib.FMT_BINARY)
-        backdrop_info = tarfile.TarInfo(backdrop_recipe)
-        backdrop_info.mode, backdrop_info.size = 0o644, len(backdrop_bytes)
-        backdrop_info.uid = backdrop_info.gid = 0
-        backdrop_info.uname, backdrop_info.gname = 'root', 'wheel'
-        data[backdrop_recipe] = (backdrop_info, backdrop_bytes)
-        recipes_added = {backdrop_recipe}
+        recipes_added = set()
+        for recipe_name in ('c18LightBackdrop.materialrecipe', 'c18DarkBackdrop.materialrecipe'):
+            backdrop_recipe = prefix + 'Library/Application Support/ControlCenter18/Materials.bundle/' + recipe_name
+            assert backdrop_recipe not in data, f'Unexpected preexisting {recipe_name}'
+            backdrop_plist = plistlib.loads((ROOT / 'Resources' / recipe_name).read_bytes())
+            assert 'tinting' not in backdrop_plist.get('baseMaterial', {}), f'No tinting overlay in {recipe_name}'
+            backdrop_bytes = plistlib.dumps(backdrop_plist, fmt=plistlib.FMT_BINARY)
+            backdrop_info = tarfile.TarInfo(backdrop_recipe)
+            backdrop_info.mode, backdrop_info.size = 0o644, len(backdrop_bytes)
+            backdrop_info.uid = backdrop_info.gid = 0
+            backdrop_info.uname, backdrop_info.gname = 'root', 'wheel'
+            data[backdrop_recipe] = (backdrop_info, backdrop_bytes)
+            recipes_added.add(backdrop_recipe)
         assert data.keys() == (original.keys() - slim_removed) | helper_added | {target} | settings_added | sileo_added | docs | recipes_added
         from retained_modules import verify_retained_entries
         verify_retained_entries(data, prefix)

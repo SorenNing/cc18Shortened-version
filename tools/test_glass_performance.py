@@ -42,23 +42,23 @@ static BOOL C18RenderEdges(C18GlassRequest *request, C18GlassRaster *raster) {
             const C18GlassSDF g = C18GlassRoundedRectSDF(x + 0.5 - cx,
                                        y + 0.5 - cy, halfW, halfH, r);
             const double d = g.distance, nx = g.normalX, ny = g.normalY;
-            if (d > 3 || d < -150) continue;
+            if (d > 4 || d < -150) continue;
             const double nx2 = nx * nx, ny2 = ny * ny;
             const double side = nx2 * nx2 * nx2;
             const double inside = C18GlassRimCoverage(d, nx, ny);
-            const double near = C18GlassRimCoverage(d - 1, nx, ny);
-            const double far = C18GlassRimCoverage(d - 2, nx, ny);
+            const double near = C18GlassRimCoverage(d - 1.4, nx, ny);
+            const double far = C18GlassRimCoverage(d - 2.8, nx, ny);
             double a = (near - inside) * (s.dark ? 0.70 * side : 0.12 + 0.23 * side)
                      + (far - near) * (s.dark ? 0.34 * side : 0.06 + 0.11 * side);
             double level = 0;
             if (inside > 0) {
                 const double depth = fmax(-d, 0);
-                level = C18GlowProfile(depth / 1.05, s.dark) * (1.30 * 1.40 * 1.50) * pow(ny2, 0.8) * inside;
+                level = C18GlowProfile(depth / 1.35, s.dark) * (1.30 * 1.40 * 1.50) * pow(ny2, 0.8) * inside;
                 if (ny < 0) {
-                    const double t = (depth - 33) / 18;
+                    const double t = (depth - 33) / 23.5;
                     a += 0.016 * exp(-t * t) * ny2 * inside;
                 }
-                const double t = depth / 35;
+                const double t = depth / 45.5;
                 a += 0.021 * exp(-t * t) * nx2 * inside;
             }
             const size_t i = (y * s.edgeWidth + x) * 4;
@@ -78,7 +78,7 @@ static BOOL C18RenderEdges(C18GlassRequest *request, C18GlassRaster *raster) {
  * sigma=2.8pt, downward offset=8.03pt, peak opacity=0.012. */
 static BOOL C18RenderShadow(C18GlassRequest *request, C18GlassRaster *raster) {
     const C18GlassSpec s = request.spec;
-    const double scale = s.shadowScale, sigma = 2.8 * scale, offset = 8.03 * scale;
+    const double scale = s.shadowScale, sigma = 3.6 * scale, offset = 8.03 * scale;
     const double spread = sigma * sqrt(2.0), left = C18ShadowMargin * scale;
     const double top = C18ShadowMargin * scale + offset;
     const double r = s.radius * scale, shapeH = s.height * scale;
@@ -132,7 +132,7 @@ static BOOL C18RenderShadow(C18GlassRequest *request, C18GlassRaster *raster) {
 }
 
 '''
-REFERENCE_SHA256 = '9b126580113f6801be0baa0cbe21daff80939fd91cd519d05a3256fb2e9d0dca'
+REFERENCE_SHA256 = '741e0d24986af499aae38e0cfb00de6f588a4ba26cee74a388bc112bb5d07f12'
 
 HEADER = r'''
 #include "C18GlassMath.h"

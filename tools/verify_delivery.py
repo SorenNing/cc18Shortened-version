@@ -33,10 +33,11 @@ def verify():
             companion=data[folder+'C18ConnectivityFive.dylib'][1]
             for filename in ("GlassPlatter-LICENSE", "GlassPlatter-NOTICE"):
                 assert data[prefix+"usr/share/doc/"+PACKAGE_ID+"/"+filename][1]==(ROOT/filename).read_bytes()
-            backdrop_recipe=prefix+"Library/Application Support/ControlCenter18/Materials.bundle/c18DarkBackdrop.materialrecipe"
-            raw_recipe=data[backdrop_recipe][1]
-            assert raw_recipe.startswith(b'bplist00'), 'Expected binary plist for CoreMaterial recipe'
-            assert plistlib.loads(raw_recipe)==plistlib.loads((ROOT/"Resources/c18DarkBackdrop.materialrecipe").read_bytes())
+            for recipe_name in ("c18LightBackdrop.materialrecipe", "c18DarkBackdrop.materialrecipe"):
+                backdrop_recipe=prefix+"Library/Application Support/ControlCenter18/Materials.bundle/"+recipe_name
+                raw_recipe=data[backdrop_recipe][1]
+                assert raw_recipe.startswith(b'bplist00'), f'Expected binary plist for {recipe_name}'
+                assert plistlib.loads(raw_recipe)==plistlib.loads((ROOT/"Resources"/recipe_name).read_bytes())
             # DataSwitch still uses UIKit alerts; check only deleted power classes.
             assert b'C18PowerRequest' not in companion and b'C18PowerPresenterHook' not in companion
             assert b'C18PowerSafe' not in companion and b'.C18SafeMode' not in companion

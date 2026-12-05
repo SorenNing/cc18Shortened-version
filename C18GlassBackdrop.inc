@@ -1,19 +1,32 @@
 // Redirect CC18's fullscreen backdrop recipe from @"modulesBackground" (which
-// collides with iOS CoreMaterial.framework's built-in global recipe cache of
-// the same name) to our unique @"c18DarkBackdrop" recipe inside CC18's own
-// Materials.bundle. Zero overlay/tint view; uses native MTMaterialView weighting.
+// collides with iOS CoreMaterial.framework's built-in global cache) to separate
+// light/dark unique recipes inside CC18's Materials.bundle:
+// - Light mode: @"c18LightBackdrop" (blurRadius 12, colorMatrix 0.38x)
+// - Dark mode:  @"c18DarkBackdrop"  (blurRadius 12, colorMatrix 0.30x)
+// Zero overlay/tint view; uses native MTMaterialView weighting and live switches
+// on light/dark appearance changes without respring.
+static NSString *const kC18LightBackdropRecipe = @"c18LightBackdrop";
 static NSString *const kC18DarkBackdropRecipe = @"c18DarkBackdrop";
 static IMP c18MaterialRecipeOriginal;
-static char c18DarkBackdropCheckedKey;
+static char c18BackdropFailedTargetKey;
+
+static NSString *C18GlassTargetBackdropRecipe(UIView *view) {
+    UIUserInterfaceStyle style = view ? view.traitCollection.userInterfaceStyle : UIUserInterfaceStyleUnspecified;
+    if (style == UIUserInterfaceStyleUnspecified)
+        style = UITraitCollection.currentTraitCollection.userInterfaceStyle;
+    if (style == UIUserInterfaceStyleUnspecified)
+        style = UIScreen.mainScreen.traitCollection.userInterfaceStyle;
+    return style == UIUserInterfaceStyleDark ? kC18DarkBackdropRecipe : kC18LightBackdropRecipe;
+}
 
 static id C18BackdropMaterialFactoryHook(id self, SEL cmd, NSString *recipe, NSBundle *bundle,
                                          NSUInteger options, CGFloat weighting, id scaleAdjustment) {
     NSString *effective = recipe;
     if ([recipe isKindOfClass:NSString.class] && [recipe isEqualToString:@"modulesBackground"] &&
         [bundle isKindOfClass:NSBundle.class] &&
-        [bundle.bundlePath hasSuffix:@"/ControlCenter18/Materials.bundle"] &&
-        [bundle pathForResource:kC18DarkBackdropRecipe ofType:@"materialrecipe"].length) {
-        effective = kC18DarkBackdropRecipe;
+        [bundle.bundlePath hasSuffix:@"/ControlCenter18/Materials.bundle"]) {
+        NSString *target = C18GlassTargetBackdropRecipe(nil);
+        if ([bundle pathForResource:target ofType:@"materialrecipe"].length) effective = target;
     }
     if (!c18MaterialRecipeOriginal) return nil;
     return ((id(*)(id, SEL, id, id, NSUInteger, CGFloat, id))c18MaterialRecipeOriginal)(
@@ -32,8 +45,8 @@ static void C18GlassInstallBackdropRecipe(void) {
     }
 }
 
-// Fallback if C18Shell._background was already instantiated before our hook ran:
-// replace it once in-place with C18Material(@"c18DarkBackdrop", currentWeighting).
+// Keep C18Shell._background matched to the live Light/Dark appearance (both on
+// initial attach if pre-created before our hook, and on live Dark Mode toggles).
 static void C18GlassEnsureShellBackdrop(id shell) {
     if (!NSThread.isMainThread || !shell) return;
     Ivar bgIvar = class_getInstanceVariable(object_getClass(shell), "_background");
@@ -41,28 +54,29 @@ static void C18GlassEnsureShellBackdrop(id shell) {
     if (!bgIvar || !bgType || bgType[0] != '@' || bgType[1] == '?') return;
     UIView *bg = object_getIvar(shell, bgIvar);
     if (!bg || !C18GlassIsMaterial(bg)) return;
-    if (objc_getAssociatedObject(bg, &c18DarkBackdropCheckedKey)) return;
+    UIView *root = C18GlassIvar(shell, "_root");
+    NSString *target = C18GlassTargetBackdropRecipe(root ?: bg);
 
     id curName = C18FiveObject(bg, sel_registerName("recipeName"));
-    if ([curName isKindOfClass:NSString.class] && [curName isEqualToString:kC18DarkBackdropRecipe]) {
-        objc_setAssociatedObject(bg, &c18DarkBackdropCheckedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        return;
-    }
+    if ([curName isKindOfClass:NSString.class] && [curName isEqualToString:target]) return;
+
+    NSString *failed = objc_getAssociatedObject(bg, &c18BackdropFailedTargetKey);
+    if ([failed isEqualToString:target]) return;
+
     UIView *superview = bg.superview;
     if (!superview) return;
 
-    UIView *fresh = C18FiveNativeMaterial(kC18DarkBackdropRecipe);
+    UIView *fresh = C18FiveNativeMaterial(target);
     if (!fresh || !C18GlassIsMaterial(fresh)) {
-        objc_setAssociatedObject(bg, &c18DarkBackdropCheckedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(bg, &c18BackdropFailedTargetKey, target, OBJC_ASSOCIATION_COPY_NONATOMIC);
         return;
     }
     id freshName = C18FiveObject(fresh, sel_registerName("recipeName"));
-    if (![freshName isKindOfClass:NSString.class] || ![freshName isEqualToString:kC18DarkBackdropRecipe]) {
-        objc_setAssociatedObject(bg, &c18DarkBackdropCheckedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (![freshName isKindOfClass:NSString.class] || ![freshName isEqualToString:target]) {
+        objc_setAssociatedObject(bg, &c18BackdropFailedTargetKey, target, OBJC_ASSOCIATION_COPY_NONATOMIC);
         return;
     }
 
-    // Mirror state from the original MTMaterialView so gesture weighting and layout stay identical.
     fresh.frame = bg.frame;
     fresh.autoresizingMask = bg.autoresizingMask;
     fresh.hidden = bg.hidden;
@@ -92,7 +106,6 @@ static void C18GlassEnsureShellBackdrop(id shell) {
         ((void(*)(id, SEL, CGFloat))objc_msgSend)(fresh, setWeight, w);
     }
 
-    objc_setAssociatedObject(fresh, &c18DarkBackdropCheckedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [superview insertSubview:fresh aboveSubview:bg];
     [bg removeFromSuperview];
     object_setIvarWithStrongDefault(shell, bgIvar, fresh);

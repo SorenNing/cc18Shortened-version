@@ -102,23 +102,23 @@ typedef struct { uint8_t shade, glow; } C18EdgePixel;
 static C18EdgePixel C18EvaluateEdge(C18GlassSDF g, BOOL dark) {
     C18EdgePixel pixel = {0, 0};
     const double d = g.distance, nx = g.normalX, ny = g.normalY;
-    if (d > 3 || d < -150) return pixel;
+    if (d > 4 || d < -150) return pixel;
     const double nx2 = nx * nx, ny2 = ny * ny;
     const double side = nx2 * nx2 * nx2;
     const double inside = C18GlassRimCoverage(d, nx, ny);
-    const double near = C18GlassRimCoverage(d - 1, nx, ny);
-    const double far = C18GlassRimCoverage(d - 2, nx, ny);
+    const double near = C18GlassRimCoverage(d - 1.4, nx, ny);
+    const double far = C18GlassRimCoverage(d - 2.8, nx, ny);
     double a = (near - inside) * (dark ? 0.70 * side : 0.12 + 0.23 * side)
              + (far - near) * (dark ? 0.34 * side : 0.06 + 0.11 * side);
     double level = 0;
     if (inside > 0) {
         const double depth = fmax(-d, 0);
-        level = C18GlowProfile(depth / 1.05, dark) * (1.30 * 1.40 * 1.50) * pow(ny2, 0.8) * inside;
+        level = C18GlowProfile(depth / 1.35, dark) * (1.30 * 1.40 * 1.50) * pow(ny2, 0.8) * inside;
         if (ny < 0) {
-            const double t = (depth - 33) / 18;
+            const double t = (depth - 33) / 23.5;
             a += 0.016 * exp(-t * t) * ny2 * inside;
         }
-        const double t = depth / 35;
+        const double t = depth / 45.5;
         a += 0.021 * exp(-t * t) * nx2 * inside;
     }
     pixel.shade = (uint8_t)(C18GlassClamp(a * 1.50, 0, 1) * 255);
@@ -186,7 +186,7 @@ static BOOL C18RenderEdges(C18GlassRequest *request, C18GlassRaster *raster) {
  * sigma=2.8pt, downward offset=8.03pt, peak opacity=0.012. */
 static BOOL C18RenderShadow(C18GlassRequest *request, C18GlassRaster *raster) {
     const C18GlassSpec s = request.spec;
-    const double scale = s.shadowScale, sigma = 2.8 * scale, offset = 8.03 * scale;
+    const double scale = s.shadowScale, sigma = 3.6 * scale, offset = 8.03 * scale;
     const double spread = sigma * sqrt(2.0), left = C18ShadowMargin * scale;
     const double top = C18ShadowMargin * scale + offset;
     const double r = s.radius * scale, shapeH = s.height * scale;
@@ -445,7 +445,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     _resizeShadow.fillColor=UIColor.blackColor.CGColor;
     _resizeShadow.opacity=0.012 * 1.50;
     _resizeShadow.shadowOpacity=1;
-    _resizeShadow.shadowRadius=2.8;
+    _resizeShadow.shadowRadius=3.6;
     _resizeShadow.shadowOffset=CGSizeMake(0,8.03);
     _resizeShadow.hidden=YES;
     [self.layer insertSublayer:_resizeShadow below:_material.layer];
