@@ -98,9 +98,19 @@ assert 'MRUContinuousSliderView' in inc
 assert 'valueIndicatorClippingView' in inc
 assert 'kCACornerCurveCircular' in inc
 assert 'C18PillUpdateSliderFillMask' in inc
+assert 'C18PillBodyInset = 2.0 / 3.0' in inc
+assert 'C18BodyInset = 2.0 / 3.0' in (ROOT / 'C18GlassView.m').read_text()
+assert 'C18PillSliderReferenceView' in inc
+assert 'C18PillSliderFillView' in inc
+assert 'C18PillSliderIsAnimating' in inc
 assert 'fill.layer.cornerRadius = 0' in inc
-assert 'bezierPathWithRoundedRect:capsuleInFill cornerRadius:pill' in inc
+assert 'CGPathCreateWithRoundedRect(capsuleInFill, cornerW, cornerH, NULL)' in inc
+assert 'CGPathRelease(cgPath)' in inc
+assert 'bezierPathWithRoundedRect:' not in inc
 assert 'fill.layer.cornerRadius = fillR' not in inc
+assert 'C18PillUpdateSliderFillMask(clock.slider' in (ROOT / 'C18SliderClock.inc').read_text()
+assert 'C18PillUpdateSliderFillMask(slider,YES)' in slider_inc
+assert 'C18PillUpdateSliderFillMask(slider,NO)' in slider_inc
 assert inc.count('C18HookCanInstall(') >= 12
 assert 'C18PillModuleIsHorizontalMinStrip' in inc
 

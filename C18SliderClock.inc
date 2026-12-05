@@ -161,6 +161,7 @@ static void C18SliderClockSourceChanged(CALayer *source) {
     C18SliderSelection *selection=objc_getAssociatedObject(clock.slider,&c18SliderSelectionKey);
     if (selection.binding!=clock.binding) return;
     C18SliderNativeClockSync(clock.slider,selection);
+    C18PillUpdateSliderFillMask(clock.slider,C18GlassChainInFlight(clock.binding.anchor));
 }
 static void C18SliderClockAdded(CALayer *source,CAAnimation *animation,NSString *key) {
     C18SliderNativeClock *clock=C18SliderClockForLayer(source);

@@ -224,37 +224,88 @@ static BOOL C18PillSliderShouldBeCapsule(UIView *slider) {
 }
 
 static char c18PillFillMaskKey;
+// Must match C18BodyInset in C18GlassView.m (2/3 pt = 2 px @3x) so the white fill
+// sits flush inside the glass body circular contour without spilling onto the rim.
+static const CGFloat C18PillBodyInset = 2.0 / 3.0;
+
+static UIView *C18PillSliderFillView(UIView *slider) {
+    if (!slider) return nil;
+    UIView *fill = C18FiveObject(slider, sel_registerName("valueIndicatorClippingView"));
+    if (![fill isKindOfClass:UIView.class]) fill = C18GlassIvar(slider, "_valueIndicatorClippingView");
+    return [fill isKindOfClass:UIView.class] ? fill : nil;
+}
+
+// Prefer the actual track background/anchor view (which C18GlassView mirrors) over
+// slider.bounds so elastic overscroll stretches (pulling past 100% / 0%) move the
+// white fill mask in exact lockstep with the glass capsule.
+static UIView *C18PillSliderReferenceView(UIView *slider) {
+    if (!slider) return nil;
+    C18SliderSelection *selection = objc_getAssociatedObject(slider, &c18SliderSelectionKey);
+    UIView *anchor = (selection.binding && selection.binding.sliderOwner == slider) ? selection.binding.anchor : nil;
+    if ([anchor isKindOfClass:UIView.class] && anchor.window == slider.window && C18GlassFiniteRect(anchor.bounds))
+        return anchor;
+    UIView *bg = C18SliderCurrentBackground(slider);
+    if ([bg isKindOfClass:UIView.class] && bg.window == slider.window && C18GlassFiniteRect(bg.bounds))
+        return bg;
+    return slider;
+}
+
+static BOOL C18PillSliderIsAnimating(UIView *slider, UIView *refView, UIView *fill) {
+    return C18GlassChainInFlight(slider) ||
+           (refView && refView != slider && C18GlassChainInFlight(refView)) ||
+           (fill && fill != slider && C18GlassChainInFlight(fill));
+}
 
 // Clip the dynamic-height native white fill (valueIndicatorClippingView) to the
-// FULL slider outer capsule path mapped into fill's local coordinate space.
-// Never put cornerRadius on fill itself: its water-level top edge stays flat
-// across all percentages (e.g. 56%), and low values (e.g. 5%) clip cleanly to
-// the bottom arc without overflowing the outer capsule.
+// track background's TRUE circular-arc capsule (CGPathCreateWithRoundedRect, NOT
+// UIBezierPath's continuous squircle) inset by C18PillBodyInset.
+// Keeps water-level flat across all percentages, prevents 1%/95% edge protrusion,
+// and tracks elastic overscroll stretch 1:1 with the glass capsule.
 static void C18PillUpdateSliderFillMask(UIView *slider, BOOL usePresentation) {
     if (!NSThread.isMainThread || !slider) return;
     if (!C18GlassSliderView(slider) && !C18GlassIs(slider, "MRUContinuousSliderView")) return;
     if (!C18PillSliderShouldBeCapsule(slider)) return;
-    UIView *fill = C18FiveObject(slider, sel_registerName("valueIndicatorClippingView"));
-    if (![fill isKindOfClass:UIView.class]) fill = C18GlassIvar(slider, "_valueIndicatorClippingView");
-    if (![fill isKindOfClass:UIView.class]) return;
+    UIView *fill = C18PillSliderFillView(slider);
+    if (!fill) return;
+    UIView *refView = C18PillSliderReferenceView(slider);
+    if (!refView) return;
 
-    CALayer *sliderLayer = usePresentation ? (slider.layer.presentationLayer ?: slider.layer) : slider.layer;
-    CALayer *fillLayer = usePresentation ? (fill.layer.presentationLayer ?: fill.layer) : fill.layer;
-    CGRect sliderBounds = sliderLayer.bounds;
-    if (!C18GlassFiniteRect(sliderBounds)) sliderBounds = slider.bounds;
-    if (!C18GlassFiniteRect(sliderBounds)) return;
-    CGFloat shortSide = MIN(sliderBounds.size.width, sliderBounds.size.height);
-    CGFloat longSide = MAX(sliderBounds.size.width, sliderBounds.size.height);
-    if (longSide < shortSide * 1.15) return;
-    CGFloat pill = shortSide * 0.5;
-
-    CGRect capsuleInFill;
-    if (usePresentation && slider.layer.presentationLayer && fill.layer.presentationLayer) {
-        capsuleInFill = [fillLayer convertRect:sliderBounds fromLayer:sliderLayer];
-    } else {
-        capsuleInFill = [fill convertRect:slider.bounds fromView:slider];
+    BOOL bothPresentation = usePresentation && refView.layer.presentationLayer && fill.layer.presentationLayer;
+    CALayer *refLayer = bothPresentation ? refView.layer.presentationLayer : refView.layer;
+    CALayer *fillLayer = bothPresentation ? fill.layer.presentationLayer : fill.layer;
+    if (C18SliderLayerRoot(refLayer) != C18SliderLayerRoot(fillLayer)) {
+        if (refView == slider) return;
+        refView = slider;
+        bothPresentation = usePresentation && refView.layer.presentationLayer && fill.layer.presentationLayer;
+        refLayer = bothPresentation ? refView.layer.presentationLayer : refView.layer;
+        fillLayer = bothPresentation ? fill.layer.presentationLayer : fill.layer;
+        if (C18SliderLayerRoot(refLayer) != C18SliderLayerRoot(fillLayer)) return;
     }
+
+    CGRect refBounds = refLayer.bounds;
+    if (!C18GlassFiniteRect(refBounds)) refBounds = refView.bounds;
+    if (!C18GlassFiniteRect(refBounds)) return;
+    CGFloat shortSide = MIN(refBounds.size.width, refBounds.size.height);
+    CGFloat longSide = MAX(refBounds.size.width, refBounds.size.height);
+    if (longSide < shortSide * 1.15) return;
+
+    CGRect insetRef = CGRectInset(refBounds, C18PillBodyInset, C18PillBodyInset);
+    if (!C18GlassFiniteRect(insetRef)) return;
+    CGFloat refRadius = MIN(insetRef.size.width, insetRef.size.height) * 0.5;
+
+    CGRect capsuleInFill = [fillLayer convertRect:insetRef fromLayer:refLayer];
     if (!C18GlassFiniteRect(capsuleInFill)) return;
+
+    CGFloat maxW = capsuleInFill.size.width * 0.5;
+    CGFloat maxH = capsuleInFill.size.height * 0.5;
+    CGFloat cornerW = MIN(refRadius * (capsuleInFill.size.width / insetRef.size.width), maxW);
+    CGFloat cornerH = MIN(refRadius * (capsuleInFill.size.height / insetRef.size.height), maxH);
+    if (!isfinite(cornerW) || !isfinite(cornerH) || cornerW < 0 || cornerH < 0) return;
+    if (2.0 * cornerW > capsuleInFill.size.width) cornerW = nextafter(cornerW, 0.0);
+    if (2.0 * cornerH > capsuleInFill.size.height) cornerH = nextafter(cornerH, 0.0);
+
+    CGPathRef cgPath = CGPathCreateWithRoundedRect(capsuleInFill, cornerW, cornerH, NULL);
+    if (!cgPath) return;
 
     CAShapeLayer *mask = objc_getAssociatedObject(fill, &c18PillFillMaskKey);
     if (!mask) {
@@ -263,14 +314,14 @@ static void C18PillUpdateSliderFillMask(UIView *slider, BOOL usePresentation) {
         mask.actions = @{ @"path": NSNull.null, @"bounds": NSNull.null, @"position": NSNull.null };
         objc_setAssociatedObject(fill, &c18PillFillMaskKey, mask, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:capsuleInFill cornerRadius:pill];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    // Never round the dynamic fill view itself; only the outer capsule mask clips it.
+    // Never round the dynamic fill view itself; only the outer circular capsule mask clips it.
     if (fill.layer.cornerRadius != 0) fill.layer.cornerRadius = 0;
-    mask.path = path.CGPath;
+    mask.path = cgPath;
     if (!fill.layer.mask || fill.layer.mask == mask) fill.layer.mask = mask;
     [CATransaction commit];
+    CGPathRelease(cgPath);
 }
 
 // Keep background layer circular; clip white fill strictly via full-slider capsule mask.
@@ -302,7 +353,9 @@ static void C18PillApplySliderFillRadius(UIView *slider, CGFloat radius, BOOL wi
     } else {
         apply();
     }
-    BOOL animating = C18GlassLayerInFlight(slider.layer) || [slider.layer animationForKey:@"bounds"] != nil;
+    UIView *refView = C18PillSliderReferenceView(slider);
+    UIView *fill = C18PillSliderFillView(slider);
+    BOOL animating = C18PillSliderIsAnimating(slider, refView, fill);
     C18PillUpdateSliderFillMask(slider, animating);
 }
 
@@ -340,7 +393,9 @@ static void C18PillSyncSliderView(UIView *slider) {
     Class cls = object_getClass(slider);
     SEL getR = sel_registerName("continuousSliderCornerRadius");
     SEL setR = sel_registerName("setContinuousSliderCornerRadius:");
-    BOOL animating = C18GlassLayerInFlight(slider.layer) || [slider.layer animationForKey:@"bounds"] != nil;
+    UIView *refView = C18PillSliderReferenceView(slider);
+    UIView *fill = C18PillSliderFillView(slider);
+    BOOL animating = C18PillSliderIsAnimating(slider, refView, fill);
     if (!animating && C18HookCanInstall(cls, getR, "d", @[]) && C18HookCanInstall(cls, setR, "v", @[@"d"])) {
         CGFloat cur = ((CGFloat(*)(id, SEL))objc_msgSend)(slider, getR);
         if (fabs(cur - pill) > 0.25) {

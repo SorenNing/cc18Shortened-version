@@ -310,7 +310,10 @@ static BOOL C18SliderAlignLayer(UIView *slider, C18SliderSelection *selection, B
             [c18SliderAnimating removeObject:slider];
             continue;
         }
-        BOOL moving=CACurrentMediaTime()<c18SliderArmUntil || C18GlassChainInFlight(anchor);
+        UIView *fill=C18FiveObject(slider,sel_registerName("valueIndicatorClippingView"));
+        if (![fill isKindOfClass:UIView.class]) fill=C18GlassIvar(slider,"_valueIndicatorClippingView");
+        BOOL moving=CACurrentMediaTime()<c18SliderArmUntil || C18GlassChainInFlight(anchor) ||
+            ([fill isKindOfClass:UIView.class] && C18GlassChainInFlight(fill));
         selection.settledFrames=C18GlassSettledFrames((unsigned)selection.settledFrames,YES,moving);
         if (selection.binding.sliderClock) {
             if (selection.settledFrames>=2) {
@@ -351,7 +354,10 @@ static void C18SliderSyncGeometry(UIView *slider) {
     if (!generation) return;
     [UIView performWithoutAnimation:^{
         [CATransaction begin]; [CATransaction setDisableActions:YES];
+        UIView *fill=C18FiveObject(slider,sel_registerName("valueIndicatorClippingView"));
+        if (![fill isKindOfClass:UIView.class]) fill=C18GlassIvar(slider,"_valueIndicatorClippingView");
         BOOL animating=CACurrentMediaTime()<c18SliderArmUntil || C18GlassChainInFlight(anchor) ||
+            ([fill isKindOfClass:UIView.class] && C18GlassChainInFlight(fill)) ||
             [c18SliderAnimating containsObject:slider];
         if (animating) {
             if (c18SliderLink && c18SliderGeneration!=generation) C18SliderStopObserving();
@@ -366,9 +372,11 @@ static void C18SliderSyncGeometry(UIView *slider) {
             }
             if (coupled) C18SliderNativeClockSync(slider,selection);
             else C18SliderAlignLayer(slider,selection,YES);
+            C18PillUpdateSliderFillMask(slider,YES);
         } else {
             if (coupled) C18SliderFinishNativeClock(slider,selection);
             else C18SliderAlignLayer(slider,selection,NO);
+            C18PillUpdateSliderFillMask(slider,NO);
             if (selection.followingGeometry) {
                 [binding.glass endTransitionGeometry];
                 selection.followingGeometry=NO;
@@ -562,6 +570,7 @@ static void C18SliderSyncHook(UIView *slider) {
         UIView *owner=slider.superview;
         while (owner && !C18GlassIs(owner,"C18BrightnessView") && !C18GlassIs(owner,"C18VolumeView")) owner=owner.superview;
         C18SliderRefreshOwner(owner ?: slider);
+        C18PillSyncSliderView(slider);
         return;
     }
     C18SliderSyncGeometry(slider);

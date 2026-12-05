@@ -1,6 +1,15 @@
-# CC18 八模块版 · 1.0.26 深色模式原生 colorMatrix 暗部托底防死黑
+# CC18 八模块版 · 1.0.27 滑杆白填充真圆弧贴合与弹性上拉同步修复
 
 独立仓库 `SorenNing/cc18Shortened-version`，以软件源 1.0 的 79 文件快照为基线，不含已撤回的圆角滑块测试版。原核心仍由 `Vendor/baseline-*.deb` 提供。
+
+## 1.0.27 亮度/音量滑杆上下白填充边缘与继续上拉露出灰帽修复
+
+- **问题 1（1% 底部与 95% 顶部白填充鼓出玻璃边缘）**：
+  - 旧 `C18PillUpdateSliderFillMask` 使用 `[UIBezierPath bezierPathWithRoundedRect:cornerRadius:]`（iOS 连续方圆 squircle，45° 圆角明显外鼓）且未同步 `C18GlassView` 的 `C18BodyInset = 2/3 pt`（@3x 为 2px）内缩，导致 95% 顶部白填充左右宽出玻璃真圆弧约 14px、1% 底部白条冲出底部亮暗边。
+  - **修复**：改用 CoreGraphics 真圆弧 `CGPathCreateWithRoundedRect` 并同步 `C18PillBodyInset = 2.0 / 3.0` 内缩（与 `C18GlassView` 玻璃体及 SDF 边缘 0.00px 对齐），同时保留按比例映射支持非均匀缩放。
+- **问题 2（拉到 100% 继续上拉时顶部露出灰色空缺）**：
+  - 弹性过拉时 `CCUIBaseSliderView` / `MRUContinuousSliderView` 拉伸的是滑杆背景轨道（`binding.anchor` / `backgroundView`）与 `valueIndicatorClippingView`，而 `slider.bounds` 保持静止；旧蒙版绑死 `slider.bounds`，把上拉拉伸出的 20px 白色填充顶帽截断。
+  - **修复**：新增 `C18PillSliderReferenceView` 优先追踪 `binding.anchor`（回退 `C18SliderCurrentBackground` / `slider`），并在 `C18SliderClockSourceChanged`、`C18SliderSyncGeometry`、`C18SliderSpringObserver` 中同步刷新白填充蒙版及检测填充层在途动画；拉满继续上拉与松手回弹期间白填充与玻璃胶囊完全同步，浅/深双背景配方与边缘光影保持 1.0.26 不变。
 
 ## 1.0.26 深色模式原生 `colorMatrix` 暗部托底（仅调深色背景，浅色与光影不变）
 
