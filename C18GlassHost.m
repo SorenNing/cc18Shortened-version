@@ -137,6 +137,7 @@ static BOOL C18MediaAlign(C18GlassBinding *binding);
 static void C18PillApplyConnectivityRadius(UIView *view);
 static void C18PillApplyNowPlayingRadius(UIView *view);
 static void C18PillSyncSliderView(UIView *slider);
+static void C18PillUpdateSliderFillMask(UIView *slider, BOOL usePresentation);
 static void C18GlassRestoreMask(C18GlassBinding *b) {
     if (b.ownsMask && b.blank && b.anchor.layer.mask==b.blank)
         b.anchor.layer.mask=b.originalMask;

@@ -315,18 +315,24 @@ static BOOL C18SliderAlignLayer(UIView *slider, C18SliderSelection *selection, B
         if (selection.binding.sliderClock) {
             if (selection.settledFrames>=2) {
                 C18SliderFinishNativeClock(slider,selection);
+                C18PillUpdateSliderFillMask(slider,NO);
                 [c18SliderAnimating removeObject:slider];
-            } else C18SliderNativeClockSync(slider,selection);
+            } else {
+                C18SliderNativeClockSync(slider,selection);
+                C18PillUpdateSliderFillMask(slider,YES);
+            }
             continue;
         }
         if (selection.settledFrames>=2) {
             C18SliderAlignLayer(slider,selection,NO);
+            C18PillUpdateSliderFillMask(slider,NO);
             [selection.binding.glass endTransitionGeometry];
             selection.followingGeometry=NO;
             [c18SliderAnimating removeObject:slider];
             continue;
         }
         C18SliderAlignLayer(slider,selection,YES);
+        C18PillUpdateSliderFillMask(slider,YES);
     }
     [CATransaction commit];
     if (!c18SliderAnimating.count) C18SliderStopObserving();

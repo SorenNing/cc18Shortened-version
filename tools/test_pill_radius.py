@@ -97,6 +97,10 @@ for sel in ('_cornerRadius', 'compactRadius', '_updateBackgroundRadius', 'setCon
 assert 'MRUContinuousSliderView' in inc
 assert 'valueIndicatorClippingView' in inc
 assert 'kCACornerCurveCircular' in inc
+assert 'C18PillUpdateSliderFillMask' in inc
+assert 'fill.layer.cornerRadius = 0' in inc
+assert 'bezierPathWithRoundedRect:capsuleInFill cornerRadius:pill' in inc
+assert 'fill.layer.cornerRadius = fillR' not in inc
 assert inc.count('C18HookCanInstall(') >= 12
 assert 'C18PillModuleIsHorizontalMinStrip' in inc
 
@@ -106,6 +110,9 @@ assert recipe['materialSettingsVersion'] == 2
 base = recipe['baseMaterial']
 assert 'tinting' not in base
 mf = base['materialFiltering']
-assert mf['blurRadius'] > 25 and mf['brightness'] < 0
-assert len(mf['luminanceValues']) == 4 and mf['luminanceValues'][3] < 0.76
-print(f'PILL_STRIP_RADIUS_OK cases={cases} (strip+slider+fill+recipe guards; not device)')
+assert mf['blurRadius'] == 15
+assert abs(mf['brightness'] - (-0.2)) < 1e-9
+assert abs(mf['saturation'] - 1.0) < 1e-9
+assert len(mf['luminanceValues']) == 4 and abs(mf['luminanceValues'][3] - 0.2) < 1e-9
+assert mf['luminanceValues'][0] < mf['luminanceValues'][3]
+print(f'PILL_STRIP_RADIUS_OK cases={cases} (strip+slider+fill-mask+recipe guards; not device)')

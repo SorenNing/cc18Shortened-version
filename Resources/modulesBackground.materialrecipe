@@ -7,20 +7,20 @@
 		<key>materialFiltering</key>
 		<dict>
 			<key>blurRadius</key>
-			<integer>34</integer>
+			<integer>15</integer>
 			<key>brightness</key>
-			<real>-0.14</real>
+			<real>-0.2</real>
 			<key>luminanceAmount</key>
-			<real>0.45</real>
+			<real>0.55</real>
 			<key>luminanceValues</key>
 			<array>
-				<real>0.24</real>
-				<real>-0.1</real>
-				<real>0.55</real>
-				<real>0.62</real>
+				<real>0.05</real>
+				<real>-0.05</real>
+				<real>0.16</real>
+				<real>0.2</real>
 			</array>
 			<key>saturation</key>
-			<real>1.45</real>
+			<real>1.0</real>
 			<key>zoom</key>
 			<real>0.04</real>
 		</dict>

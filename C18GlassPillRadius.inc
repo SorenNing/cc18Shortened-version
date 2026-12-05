@@ -223,9 +223,57 @@ static BOOL C18PillSliderShouldBeCapsule(UIView *slider) {
     return YES;
 }
 
-// Enforce true circular full-capsule clipping on the slider's native white
-// valueIndicatorClippingView (and matching background/fill subviews) so the
-// filled bottom matches the glass top without squircle flat-bottom mismatch.
+static char c18PillFillMaskKey;
+
+// Clip the dynamic-height native white fill (valueIndicatorClippingView) to the
+// FULL slider outer capsule path mapped into fill's local coordinate space.
+// Never put cornerRadius on fill itself: its water-level top edge stays flat
+// across all percentages (e.g. 56%), and low values (e.g. 5%) clip cleanly to
+// the bottom arc without overflowing the outer capsule.
+static void C18PillUpdateSliderFillMask(UIView *slider, BOOL usePresentation) {
+    if (!NSThread.isMainThread || !slider) return;
+    if (!C18GlassSliderView(slider) && !C18GlassIs(slider, "MRUContinuousSliderView")) return;
+    if (!C18PillSliderShouldBeCapsule(slider)) return;
+    UIView *fill = C18FiveObject(slider, sel_registerName("valueIndicatorClippingView"));
+    if (![fill isKindOfClass:UIView.class]) fill = C18GlassIvar(slider, "_valueIndicatorClippingView");
+    if (![fill isKindOfClass:UIView.class]) return;
+
+    CALayer *sliderLayer = usePresentation ? (slider.layer.presentationLayer ?: slider.layer) : slider.layer;
+    CALayer *fillLayer = usePresentation ? (fill.layer.presentationLayer ?: fill.layer) : fill.layer;
+    CGRect sliderBounds = sliderLayer.bounds;
+    if (!C18GlassFiniteRect(sliderBounds)) sliderBounds = slider.bounds;
+    if (!C18GlassFiniteRect(sliderBounds)) return;
+    CGFloat shortSide = MIN(sliderBounds.size.width, sliderBounds.size.height);
+    CGFloat longSide = MAX(sliderBounds.size.width, sliderBounds.size.height);
+    if (longSide < shortSide * 1.15) return;
+    CGFloat pill = shortSide * 0.5;
+
+    CGRect capsuleInFill;
+    if (usePresentation && slider.layer.presentationLayer && fill.layer.presentationLayer) {
+        capsuleInFill = [fillLayer convertRect:sliderBounds fromLayer:sliderLayer];
+    } else {
+        capsuleInFill = [fill convertRect:slider.bounds fromView:slider];
+    }
+    if (!C18GlassFiniteRect(capsuleInFill)) return;
+
+    CAShapeLayer *mask = objc_getAssociatedObject(fill, &c18PillFillMaskKey);
+    if (!mask) {
+        mask = [CAShapeLayer layer];
+        mask.fillColor = UIColor.blackColor.CGColor;
+        mask.actions = @{ @"path": NSNull.null, @"bounds": NSNull.null, @"position": NSNull.null };
+        objc_setAssociatedObject(fill, &c18PillFillMaskKey, mask, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:capsuleInFill cornerRadius:pill];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    // Never round the dynamic fill view itself; only the outer capsule mask clips it.
+    if (fill.layer.cornerRadius != 0) fill.layer.cornerRadius = 0;
+    mask.path = path.CGPath;
+    if (!fill.layer.mask || fill.layer.mask == mask) fill.layer.mask = mask;
+    [CATransaction commit];
+}
+
+// Keep background layer circular; clip white fill strictly via full-slider capsule mask.
 static void C18PillApplySliderFillRadius(UIView *slider, CGFloat radius, BOOL withoutAnimation) {
     if (!slider || !isfinite(radius) || radius <= 0) return;
     void (^apply)(void) = ^{
@@ -233,31 +281,6 @@ static void C18PillApplySliderFillRadius(UIView *slider, CGFloat radius, BOOL wi
         if (slider.layer.cornerRadius > 0 && ![slider.layer animationForKey:@"cornerRadius"] &&
             fabs(slider.layer.cornerRadius - radius) > 0.25) {
             slider.layer.cornerRadius = radius;
-        }
-        UIView *fill = C18FiveObject(slider, sel_registerName("valueIndicatorClippingView"));
-        if (![fill isKindOfClass:UIView.class]) fill = C18GlassIvar(slider, "_valueIndicatorClippingView");
-        if ([fill isKindOfClass:UIView.class]) {
-            fill.clipsToBounds = YES;
-            fill.layer.cornerCurve = kCACornerCurveCircular;
-            CGFloat fillR = radius;
-            if (C18GlassFiniteRect(fill.bounds)) {
-                CGFloat maxR = MIN(fill.bounds.size.width, fill.bounds.size.height) * 0.5;
-                if (maxR > 0 && fillR > maxR && ![fill.layer animationForKey:@"bounds"]) fillR = maxR;
-            }
-            if (![fill.layer animationForKey:@"cornerRadius"] && fabs(fill.layer.cornerRadius - fillR) > 0.25) {
-                fill.layer.cornerRadius = fillR;
-            }
-            for (UIView *sub in fill.subviews) {
-                if (sub.layer.cornerRadius > 0 && C18GlassFiniteRect(sub.bounds) &&
-                    C18GlassFiniteRect(fill.bounds) &&
-                    fabs(sub.bounds.size.width - fill.bounds.size.width) <= 2.0) {
-                    sub.layer.cornerCurve = kCACornerCurveCircular;
-                    if (![sub.layer animationForKey:@"cornerRadius"] &&
-                        fabs(sub.layer.cornerRadius - fillR) > 0.25) {
-                        sub.layer.cornerRadius = fillR;
-                    }
-                }
-            }
         }
         UIView *bg = C18SliderCurrentBackground(slider);
         if ([bg isKindOfClass:UIView.class]) {
@@ -279,6 +302,8 @@ static void C18PillApplySliderFillRadius(UIView *slider, CGFloat radius, BOOL wi
     } else {
         apply();
     }
+    BOOL animating = C18GlassLayerInFlight(slider.layer) || [slider.layer animationForKey:@"bounds"] != nil;
+    C18PillUpdateSliderFillMask(slider, animating);
 }
 
 static void C18PillSetSliderRadiusCommon(UIView *self, SEL cmd, CGFloat radius, IMP original) {
@@ -327,11 +352,7 @@ static void C18PillSyncSliderView(UIView *slider) {
         }
     }
     if (!animating) C18PillApplySliderFillRadius(slider, pill, YES);
-    else {
-        UIView *fill = C18FiveObject(slider, sel_registerName("valueIndicatorClippingView"));
-        if (![fill isKindOfClass:UIView.class]) fill = C18GlassIvar(slider, "_valueIndicatorClippingView");
-        if ([fill isKindOfClass:UIView.class]) fill.layer.cornerCurve = kCACornerCurveCircular;
-    }
+    else C18PillUpdateSliderFillMask(slider, YES);
 }
 
 static void C18PillSyncSliders(UIView *owner) {

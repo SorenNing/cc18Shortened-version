@@ -1,6 +1,12 @@
-# CC18 八模块版 · 1.0.20 滑杆白色填充与展开全胶囊、最小横条连接/音乐全胶囊及原生全屏调暗
+# CC18 八模块版 · 1.0.21 滑杆白色填充外框胶囊蒙版与全屏背景暗化调参
 
 独立仓库 `SorenNing/cc18Shortened-version`，以软件源 1.0 的 79 文件快照为基线，不含已撤回的圆角滑块测试版。原核心仍由 `Vendor/baseline-*.deb` 提供。
+
+## 1.0.21 滑杆白填充满尺寸外框胶囊蒙版与全屏原生背景调参
+
+- **修复亮度/音量白色填充圆角（`C18GlassPillRadius.inc` / `C18GlassSlider.inc`）**：不再给动态高度的 `valueIndicatorClippingView` 自身设置 `cornerRadius`（清零其自身圆角，保持水位线上沿始终平直），改用按滑杆完整外框（`短边 / 2` 真圆弧 `UIBezierPath`）映射到填充本地坐标系的 `CAShapeLayer` 蒙版进行裁剪，并在展开/收起帧循环中同步更新；低值（如 5%）自然裁为底部弓形不戳出外框，中间值（如 56%）上平下圆，满值贴合上下圆弧，且不裁切玻璃外侧阴影。
+- **全屏背景原生 CoreMaterial 调参（`Resources/modulesBackground.materialrecipe`，无叠加底色）**：`blurRadius: 15`、`brightness: -0.20`、`luminanceAmount: 0.55`、`luminanceValues: [0.05, -0.05, 0.16, 0.20]`、`saturation: 1.0`、`zoom: 0.04`，进一步整体压暗约 40%+ 并压低亮色壁纸上限至 20%。
+- 保留连接/音乐最小横放全胶囊（大块不动）、30% 中性灰 / 10% 暖灰、光影公式与 1.0.18 原生 CA 弹簧同步。
 
 ## 1.0.20 滑杆白填充与展开全胶囊、连接/音乐最小横放全胶囊与原生全屏调暗
 
