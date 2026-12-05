@@ -17,7 +17,7 @@ for forbidden in ('handle.frame=','handle.bounds=','handle.transform=','removeFr
  assert forbidden not in impl,forbidden
 assert 'plate!=C18GlassIvar(owner,"_material")' in impl
 assert '!C18GlassFiniteRect(visible)' in impl
-assert 'colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.25' in (r/'C18GlassView.m').read_text()
+assert 'colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.20' in (r/'C18GlassView.m').read_text()
 c=r'''
 #include "C18EditHandleMath.h"
 #include <assert.h>

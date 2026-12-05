@@ -431,15 +431,15 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     _gaussianLayer=C18CreateGaussianBackdrop();
     if (_gaussianLayer) [self.layer insertSublayer:_gaussianLayer above:_material.layer];
     _tintLayer=[CALayer layer];
-    _tintLayer.backgroundColor=[UIColor colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.25].CGColor;
+    _tintLayer.backgroundColor=[UIColor colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.20].CGColor;
     _tintLayer.hidden=YES;
     [self.layer addSublayer:_tintLayer];
     _neutralTintLayer=[CALayer layer];
-    _neutralTintLayer.backgroundColor=[UIColor colorWithWhite:0.40 alpha:0.35].CGColor;
+    _neutralTintLayer.backgroundColor=[UIColor colorWithWhite:0.40 alpha:0.25].CGColor;
     _neutralTintLayer.hidden=YES;
     [self.layer addSublayer:_neutralTintLayer];
     _warmTintLayer=[CALayer layer];
-    _warmTintLayer.backgroundColor=[UIColor colorWithRed:0.46 green:0.44 blue:0.41 alpha:0.15].CGColor;
+    _warmTintLayer.backgroundColor=[UIColor colorWithRed:0.46 green:0.44 blue:0.41 alpha:0.10].CGColor;
     _warmTintLayer.hidden=YES;
     [self.layer addSublayer:_warmTintLayer];
     _resizeShadow=[CAShapeLayer layer];

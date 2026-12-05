@@ -96,7 +96,7 @@ print('GLASS_INTEGRATION_SOURCE_OK (not UIKit runtime verification)')
 import hashlib
 assert 'static C18EdgePixel C18EvaluateEdge' in renderer and 'C18GlassRoundedRectAxis' in (root/'C18GlassMath.h').read_text()
 assert 'C18RenderShadow' in renderer and 'BYTE_EXACT_PRODUCTION_OK' in (root/'tools/test_glass_performance.py').read_text()
-assert 'colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.25' in renderer
+assert 'colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.20' in renderer
 assert 'tint.backgroundColor=[UIColor colorWithWhite:0.40 alpha:' not in host
 for name,call in [('Slider','C18GlassVisitSlider(view,scope,seen)'),('Connectivity','C18GlassVisitConnectivity(view,scope,seen)'),('Panels','C18GlassVisitPanels(shell,shellRoot,seen)')]:
     assert '#include "C18Glass'+name+'.inc"' in host and call in host
@@ -136,14 +136,14 @@ assert 'C18GlassRefreshRound(view)' in host and 'C18MediaClosing==content && C18
 assert 'spec.continuous=NO;' in renderer
 print('SLIDER_AND_FOUR_FIX_GUARDS_OK')
 
-assert 'colorWithWhite:0.40 alpha:0.35' in renderer and '_neutralTintLayer' in renderer
+assert 'colorWithWhite:0.40 alpha:0.25' in renderer and '_neutralTintLayer' in renderer
 assert 'kCACornerCurveCircular' in renderer and '_material.layer.cornerCurve=continuous' not in renderer
 assert 'C18LookupCachedRaster' in renderer and 'C18CacheEntries = 32' in renderer
 assert 'C18GlassSuppressSurface' in host and 'p.clipsToBounds=NO' in host
 print('ALL_MODULES_EDGE_FLASH_AND_TINT_OK')
 
 assert 'C18GlowProfile(depth / 1.05, dark) * (1.30 * 1.40)' in renderer
-assert 'colorWithRed:0.46 green:0.44 blue:0.41 alpha:0.15' in renderer
+assert 'colorWithRed:0.46 green:0.44 blue:0.41 alpha:0.10' in renderer
 assert '@[_tintLayer,_neutralTintLayer,_warmTintLayer]' in renderer
 assert '_warmTintLayer.hidden=YES' in renderer
 refresh=renderer.split('- (void)c18RefreshGeometry {',1)[1].split('- (void)c18LayoutTints:',1)[0]
