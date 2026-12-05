@@ -1,6 +1,7 @@
 #import "C18GlassView.h"
 #import "C18GlassMath.h"
 #import "C18GaussianBackdrop.h"
+#import "C18SliderAnimation.h"
 #import <QuartzCore/QuartzCore.h>
 #import <dispatch/dispatch.h>
 #include <os/lock.h>
@@ -370,6 +371,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     C18GlassRaster *_installedRaster;
     C18GlassSpec _desiredSpec, _installedSpec;
     NSString *_desiredKey, *_installedKey, *_attemptedKey;
+    NSMutableSet<NSString *> *_nativeClockKeys;
     CFAbsoluteTime _lastChange;
     BOOL _flushScheduled, _glassContinuousCorners, _followingTransition, _installedCompact;
 }
@@ -851,6 +853,8 @@ static NSString *C18SpecKey(C18GlassSpec s) {
      * This means configured, not a promise about compositor presentation time. */
     [self c18SetReady:YES];
 }
+
+#include "C18GlassNativeClock.inc"
 
 - (void)dealloc {
     if (_activeRequest)

@@ -87,12 +87,19 @@ static NSUInteger c18SliderGeneration;
 static CFTimeInterval c18SliderDeadline;
 static CFTimeInterval c18SliderArmUntil;
 static BOOL C18SliderAlignLayer(UIView *slider, C18SliderSelection *selection, BOOL livePresentation);
+static BOOL C18SliderNativeClockSync(UIView *slider, C18SliderSelection *selection);
+static void C18SliderFinishNativeClock(UIView *slider, C18SliderSelection *selection);
+static void C18SliderAdoptNativeClock(UIView *slider, C18SliderSelection *selection);
 
 static void C18SliderStopObserving(void) {
     [c18SliderLink invalidate]; c18SliderLink=nil;
     for (UIView *slider in c18SliderAnimating.allObjects) {
         C18SliderSelection *selection=objc_getAssociatedObject(slider,&c18SliderSelectionKey);
         if (selection.binding.sliderOwner!=slider) continue;
+        if (selection.binding.sliderClock) {
+            C18SliderFinishNativeClock(slider,selection);
+            continue;
+        }
         C18SliderAlignLayer(slider,selection,NO);
         if (selection.followingGeometry) {
             [selection.binding.glass endTransitionGeometry];
@@ -214,6 +221,8 @@ static BOOL C18SliderSampleGeometry(UIView *anchor, UIView *host, BOOL livePrese
     return YES;
 }
 
+#include "C18SliderClock.inc"
+
 static BOOL C18SliderAlignLayer(UIView *slider, C18SliderSelection *selection, BOOL livePresentation) {
     C18GlassBinding *binding=selection.binding;
     if (!binding) return NO;
@@ -294,7 +303,8 @@ static BOOL C18SliderAlignLayer(UIView *slider, C18SliderSelection *selection, B
         }
         UIView *anchor=selection.binding.anchor;
         if (!slider.window || ![slider isDescendantOfView:root] || !anchor) {
-            C18SliderAlignLayer(slider,selection,NO);
+            if (selection.binding.sliderClock) C18SliderFinishNativeClock(slider,selection);
+            else C18SliderAlignLayer(slider,selection,NO);
             [selection.binding.glass endTransitionGeometry];
             selection.followingGeometry=NO;
             [c18SliderAnimating removeObject:slider];
@@ -302,6 +312,13 @@ static BOOL C18SliderAlignLayer(UIView *slider, C18SliderSelection *selection, B
         }
         BOOL moving=CACurrentMediaTime()<c18SliderArmUntil || C18GlassChainInFlight(anchor);
         selection.settledFrames=C18GlassSettledFrames((unsigned)selection.settledFrames,YES,moving);
+        if (selection.binding.sliderClock) {
+            if (selection.settledFrames>=2) {
+                C18SliderFinishNativeClock(slider,selection);
+                [c18SliderAnimating removeObject:slider];
+            } else C18SliderNativeClockSync(slider,selection);
+            continue;
+        }
         if (selection.settledFrames>=2) {
             C18SliderAlignLayer(slider,selection,NO);
             [selection.binding.glass endTransitionGeometry];
@@ -322,6 +339,8 @@ static void C18SliderSyncGeometry(UIView *slider) {
     C18GlassBinding *binding=selection.binding;
     UIView *anchor=binding.anchor;
     if (!binding || binding.sliderOwner!=slider || !anchor || !binding.glass.superview) return;
+    C18SliderAdoptNativeClock(slider,selection);
+    BOOL coupled=(binding.sliderClock!=nil);
     NSUInteger generation=C18FivePresentationGeneration();
     if (!generation) return;
     [CATransaction begin]; [CATransaction setDisableActions:YES];
@@ -338,9 +357,11 @@ static void C18SliderSyncGeometry(UIView *slider) {
             c18SliderLink=[CADisplayLink displayLinkWithTarget:[C18SliderSpringObserver new] selector:@selector(tick:)];
             [c18SliderLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
         }
-        C18SliderAlignLayer(slider,selection,YES);
+        if (coupled) C18SliderNativeClockSync(slider,selection);
+        else C18SliderAlignLayer(slider,selection,YES);
     } else {
-        C18SliderAlignLayer(slider,selection,NO);
+        if (coupled) C18SliderFinishNativeClock(slider,selection);
+        else C18SliderAlignLayer(slider,selection,NO);
         if (selection.followingGeometry) {
             [binding.glass endTransitionGeometry];
             selection.followingGeometry=NO;
@@ -553,6 +574,7 @@ C18_SLIDER_CLASS_HOOKS(1)
 #undef C18_SLIDER_CLASS_HOOKS
 
 static void C18GlassInstallSliders(void) {
+    C18SliderInstallNativeClock();
     static BOOL installed[2][3];
     const char *classes[2]={"CCUIBaseSliderView","MRUContinuousSliderView"};
     const IMP layoutHooks[2]={(IMP)C18SliderLayout0,(IMP)C18SliderLayout1};

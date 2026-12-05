@@ -2,6 +2,7 @@
 #import "C18GlassView.h"
 #import "C18GlassMath.h"
 #import "C18SliderGeometry.h"
+#import "C18SliderAnimation.h"
 #import "C18HookRuntime.h"
 #import "C18Five.h"
 #import <QuartzCore/QuartzCore.h>
@@ -39,6 +40,7 @@ static Class materialClass;
 @property(nonatomic, strong) CALayer *blank;
 @property(nonatomic, strong) CALayer *originalMask;
 @property(nonatomic, strong) CAAnimation *nativeOpacityAnimation;
+@property(nonatomic, strong) id sliderClock;
 @property(nonatomic, copy) void (^restoreOwnedAppearance)(void);
 @property(nonatomic, weak) UIView *shellRoot;
 @property(nonatomic, weak) UIView *sliderOwner;
@@ -63,6 +65,7 @@ static BOOL C18GlassLayerInFlight(CALayer *layer) {
         !CGPointEqualToPoint(p.position,layer.position) ||
         !CGPointEqualToPoint(p.anchorPoint,layer.anchorPoint) ||
         !CATransform3DEqualToTransform(p.transform,layer.transform) ||
+        !CATransform3DEqualToTransform(p.sublayerTransform,layer.sublayerTransform) ||
         fabs(p.cornerRadius-layer.cornerRadius)>0.01;
 }
 static BOOL C18GlassIs(id view, const char *name) {
@@ -85,7 +88,7 @@ static BOOL C18GlassGeometryAnimation(CAAnimation *animation) {
     }
     if (![animation isKindOfClass:CAPropertyAnimation.class]) return NO;
     NSString *key=((CAPropertyAnimation *)animation).keyPath;
-    for (NSString *prefix in @[@"bounds",@"position",@"anchorPoint",@"transform",@"cornerRadius"])
+    for (NSString *prefix in @[@"bounds",@"position",@"anchorPoint",@"transform",@"sublayerTransform",@"cornerRadius"])
         if ([key isEqual:prefix] || [key hasPrefix:[prefix stringByAppendingString:@"."]]) return YES;
     return NO;
 }
@@ -124,6 +127,7 @@ static NSUInteger C18MediaSettledFrames;
 static void C18MediaStop(void);
 static void C18GlassQueueRefresh(void);
 static void C18SliderStopObserving(void);
+static void C18SliderReleaseNativeClock(C18GlassBinding *binding);
 static void C18SliderSyncGeometry(UIView *slider);
 static void C18SliderUpdateColorLease(C18GlassBinding *binding);
 static void C18SliderRefreshOwner(UIView *owner);
@@ -138,6 +142,7 @@ static void C18GlassRestoreMask(C18GlassBinding *b) {
 }
 static void C18GlassDetach(C18GlassBinding *b) {
     if (!b) return;
+    C18SliderReleaseNativeClock(b);
     C18GlassRestoreMask(b);
     if (b.restoreOwnedAppearance) b.restoreOwnedAppearance();
     b.restoreOwnedAppearance=nil;

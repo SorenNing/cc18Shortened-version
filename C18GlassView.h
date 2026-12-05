@@ -27,6 +27,15 @@ API_AVAILABLE(ios(13.0))
 @property(nonatomic) BOOL glassContinuousCorners;
 - (void)followTransitionBounds:(CGRect)bounds radius:(CGFloat)radius;
 - (void)endTransitionGeometry;
+/** Native slider geometry is mirrored in the source addAnimation transaction.
+ * The model stays at the native model endpoint; no presentation-to-model replay.
+ * Unsupported animation representations return NO before any owned layer write.
+ */
+- (BOOL)prepareNativeClockBounds:(CGRect)bounds radius:(CGFloat)radius;
+- (BOOL)copyNativeClockAnimation:(CAAnimation *)animation forKey:(NSString *)key
+                      fromLayer:(CALayer *)source inside:(BOOL)inside;
+- (void)removeNativeClockAnimationForKey:(NSString *)key;
+- (void)removeAllNativeClockAnimations;
 
 /** YES only after the Light material and decorative layers are installed.
  * After the initial raster, a current-radius optical sprite follows active resizing.
