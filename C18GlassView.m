@@ -435,7 +435,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     _tintLayer.hidden=YES;
     [self.layer addSublayer:_tintLayer];
     _neutralTintLayer=[CALayer layer];
-    _neutralTintLayer.backgroundColor=[UIColor colorWithWhite:0.40 alpha:0.25].CGColor;
+    _neutralTintLayer.backgroundColor=[UIColor colorWithWhite:0.40 alpha:0.30].CGColor;
     _neutralTintLayer.hidden=YES;
     [self.layer addSublayer:_neutralTintLayer];
     _warmTintLayer=[CALayer layer];

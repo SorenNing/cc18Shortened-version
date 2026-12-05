@@ -608,6 +608,7 @@ void C18GlassRefreshModules(id shell) {
             if (!b.anchor) { C18GlassDetach(b); continue; }
             if ([seen containsObject:b.anchor]) continue;
             if (C18PanelRetainWhileAttached(b,shellRoot)) continue;
+            if (!finishingCollapse && C18SliderRetainReparentedBinding(b,shellRoot)) continue;
             if (!finishingCollapse && b.anchor.superview && b.shellRoot==shellRoot && b.module &&
                 b.glass.superview==(b.inside ? b.anchor : b.anchor.superview) &&
                 [b.anchor isDescendantOfView:b.module] && [b.anchor isDescendantOfView:shellRoot]) {

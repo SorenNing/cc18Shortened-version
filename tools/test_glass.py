@@ -136,7 +136,27 @@ assert 'C18GlassRefreshRound(view)' in host and 'C18MediaClosing==content && C18
 assert 'spec.continuous=NO;' in renderer
 print('SLIDER_AND_FOUR_FIX_GUARDS_OK')
 
-assert 'colorWithWhite:0.40 alpha:0.25' in renderer and '_neutralTintLayer' in renderer
+# Native expansion can reparent the track backdrop independently of the
+# slider host. The Glass sibling must follow in the same live window/root.
+assert 'static BOOL C18SliderCanFollowAnchor(UIView *slider, UIView *anchor)' in slider
+assert '[slider isDescendantOfView:root] && [anchor isDescendantOfView:root]' in slider
+assert 'static BOOL C18SliderRehomeGlass(C18GlassBinding *binding, UIView *anchor)' in slider
+assert 'UIView *host=binding.inside ? anchor : anchor.superview;' in slider
+align=slider.split('static void C18SliderAlignLayer(',1)[1].split('@interface C18SliderSpringObserver',1)[0]
+assert 'C18SliderCanFollowAnchor(slider,anchor)' in align
+assert 'C18SliderRehomeGlass(binding,anchor)' in align
+assert 'C18GlassVisibleInModule(anchor,slider)' not in align
+track=slider.split('static void C18SliderTrack(',1)[1].split('static BOOL C18GlassVisitSlider',1)[0]
+assert track.index('!C18SliderWithin(old.anchor,slider)') < track.index('C18GlassDetach(old)')
+assert '[seen addObject:old.anchor];' in track and 'C18GlassApplyVisibility(old);' in track
+assert '!finishingCollapse && C18SliderRetainReparentedBinding(b,shellRoot)' in host
+retain=slider.split('static BOOL C18SliderRetainReparentedBinding(',1)[1].split('static void C18SliderBeginShellTransition',1)[0]
+assert 'c18SliderGeneration!=C18FivePresentationGeneration()' in retain
+assert 'CACurrentMediaTime()>c18SliderDeadline' in retain
+assert 'C18GlassDedicatedMaterial(binding.anchor)' in retain
+print('SLIDER_REPARENT_HANDOFF_GUARDS_OK (source scope; native animation not simulated)')
+
+assert 'colorWithWhite:0.40 alpha:0.30' in renderer and '_neutralTintLayer' in renderer
 assert 'kCACornerCurveCircular' in renderer and '_material.layer.cornerCurve=continuous' not in renderer
 assert 'C18LookupCachedRaster' in renderer and 'C18CacheEntries = 32' in renderer
 assert 'C18GlassSuppressSurface' in host and 'p.clipsToBounds=NO' in host

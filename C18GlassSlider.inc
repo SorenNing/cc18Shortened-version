@@ -67,11 +67,41 @@ static void C18SliderStopObserving(void) {
     [c18SliderAnimating removeAllObjects];
 }
 
+static BOOL C18SliderCanFollowAnchor(UIView *slider, UIView *anchor) {
+    UIView *root=C18GlassIvar(C18FiveLiveShell(),"_root");
+    return root && slider && anchor && slider.window && slider.window==anchor.window &&
+        [slider isDescendantOfView:root] && [anchor isDescendantOfView:root];
+}
+
+// During expand/collapse Control Center can reparent the native slider's
+// backdrop independently of its slider host. Move our sibling overlay with
+// that backdrop before sampling its presentation geometry, or it remains as
+// a stale compact-state plate behind the expanded control.
+static BOOL C18SliderRehomeGlass(C18GlassBinding *binding, UIView *anchor) {
+    C18GlassView *glass=binding.glass;
+    if (!glass || !anchor) return NO;
+    UIView *host=binding.inside ? anchor : anchor.superview;
+    if (!host) return NO;
+    if (glass.superview!=host) {
+        if (binding.inside) [host insertSubview:glass atIndex:0];
+        else [host insertSubview:glass aboveSubview:anchor];
+    } else if (!binding.inside) {
+        NSArray *views=host.subviews;
+        NSUInteger i=[views indexOfObjectIdenticalTo:anchor];
+        if (i!=NSNotFound && (i+1>=views.count || views[i+1]!=glass))
+            [host insertSubview:glass aboveSubview:anchor];
+    }
+    return glass.superview==host;
+}
+
 static void C18SliderAlignLayer(UIView *slider, C18SliderSelection *selection, BOOL livePresentation) {
     C18GlassBinding *binding=selection.binding;
     UIView *anchor=binding.anchor;
     C18GlassView *glass=binding.glass;
-    if (!anchor || !glass.superview || !C18GlassVisibleInModule(anchor,slider)) return;
+    // The anchor may temporarily leave the slider subtree while the native
+    // expanded module reparents it. Keep following it as long as both views
+    // remain in the active Control Center root and same window.
+    if (!C18SliderCanFollowAnchor(slider,anchor) || !C18SliderRehomeGlass(binding,anchor)) return;
     CALayer *layer=livePresentation ? (anchor.layer.presentationLayer ?: anchor.layer) : anchor.layer;
     if (!C18GlassFiniteRect(layer.bounds) || !CATransform3DIsAffine(layer.transform) ||
         !isfinite(layer.position.x) || !isfinite(layer.position.y)) return;
@@ -186,6 +216,21 @@ static void C18SliderTrack(UIView *slider, UIView *scope, NSMutableSet<UIView *>
     BOOL explicitBG=C18SliderOnTrack(bg,slider,fill,glyph);
     C18SliderSelection *selection=objc_getAssociatedObject(slider,&c18SliderSelectionKey);
     C18GlassBinding *old=selection.binding;
+    // A live, already-owned material can move out of the slider subtree.
+    // Do not let discovery detach that binding before the geometry follower
+    // has moved its sibling overlay to the material's new parent.
+    if (old && !old.inside && !C18SliderWithin(old.anchor,slider) &&
+        old.shellRoot==C18GlassIvar(C18FiveLiveShell(),"_root") &&
+        C18SliderCanFollowAnchor(slider,old.anchor) &&
+        !C18SliderRelated(old.anchor,fill) && !C18SliderRelated(old.anchor,glyph) &&
+        C18GlassSliderMaterial(old.anchor) && C18GlassDedicatedMaterial(old.anchor) &&
+        (CACurrentMediaTime()<c18SliderArmUntil || C18GlassChainInFlight(old.anchor) ||
+         [c18SliderAnimating containsObject:slider])) {
+        C18SliderSyncGeometry(slider);
+        [seen addObject:old.anchor];
+        C18GlassApplyVisibility(old);
+        return;
+    }
     UIView *anchor=nil;
     // Retain the previously identified track across transient layout/elastic frames.
     if (old && !old.inside && C18SliderWithin(old.anchor,slider) &&
@@ -291,6 +336,21 @@ static BOOL C18SliderObservedAnchor(UIView *anchor) {
     for (UIView *slider in c18SliderAnimating.allObjects) {
         C18SliderSelection *s=objc_getAssociatedObject(slider,&c18SliderSelectionKey);
         if (s.binding.anchor==anchor) return YES;
+    }
+    return NO;
+}
+
+static BOOL C18SliderRetainReparentedBinding(C18GlassBinding *binding, UIView *root) {
+    if (!binding || binding.inside || binding.shellRoot!=root ||
+        c18SliderGeneration!=C18FivePresentationGeneration() ||
+        CACurrentMediaTime()>c18SliderDeadline || !C18GlassSliderMaterial(binding.anchor) ||
+        !C18GlassDedicatedMaterial(binding.anchor)) return NO;
+    for (UIView *slider in c18SliderAnimating.allObjects) {
+        C18SliderSelection *selection=objc_getAssociatedObject(slider,&c18SliderSelectionKey);
+        if (selection.binding!=binding || !C18SliderCanFollowAnchor(slider,binding.anchor)) continue;
+        C18SliderAlignLayer(slider,selection,YES);
+        C18GlassApplyVisibility(binding);
+        return YES;
     }
     return NO;
 }
