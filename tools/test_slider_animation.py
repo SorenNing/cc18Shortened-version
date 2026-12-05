@@ -76,10 +76,19 @@ int main(void){@autoreleasepool{
  rcol.fromValue=@52.5;rcol.toValue=@22;rcol.mass=1;rcol.stiffness=695.9668;rcol.damping=52.7624;rcol.duration=.35;
  CASpringAnimation *rcolm=(id)C18SliderMapAnimation(rcol,C18SliderAnimationRadius,0,2.0/3,n,&ok);
  CHECK(ok&&rcolm&&rcolm.additive&&near([rcolm.fromValue doubleValue],30.5)&&near([rcolm.toValue doubleValue],0));
- // Additive CC18 spring with omitted toValue (CoreAnimation additive default -> 0).
- rcol.additive=YES;rcol.fromValue=@30.5;rcol.toValue=nil;rcol.byValue=nil;
+ // Non-additive CC18 spring with omitted toValue (UIKit non-additive reads native model).
+ n.cornerRadius=52.5;
+ CASpringAnimation *rexpNil=[CASpringAnimation animationWithKeyPath:@"cornerRadius"];
+ rexpNil.fromValue=@22;rexpNil.toValue=nil;rexpNil.mass=1;rexpNil.stiffness=471.9377;rexpNil.damping=36.931;rexpNil.duration=.4;
+ CASpringAnimation *rexpNilm=(id)C18SliderMapAnimation(rexpNil,C18SliderAnimationRadius,0,2.0/3,n,&ok);
+ CHECK(ok&&rexpNilm&&rexpNilm.additive&&near([rexpNilm.fromValue doubleValue],-30.5)&&near([rexpNilm.toValue doubleValue],0));
+ // Additive CC18 spring with explicit zero target succeeds; omitted additive endpoint fails closed.
+ n.cornerRadius=22;
+ rcol.additive=YES;rcol.fromValue=@30.5;rcol.toValue=@0;rcol.byValue=nil;
  rcolm=(id)C18SliderMapAnimation(rcol,C18SliderAnimationRadius,0,2.0/3,n,&ok);
  CHECK(ok&&rcolm&&rcolm.additive&&near([rcolm.fromValue doubleValue],30.5)&&near([rcolm.toValue doubleValue],0));
+ rcol.toValue=nil;
+ CHECK(!C18SliderMapAnimation(rcol,C18SliderAnimationRadius,0,2.0/3,n,&ok)&&!ok);
  // Overdamped collapse spring must succeed.
  CASpringAnimation *rover=[CASpringAnimation animationWithKeyPath:@"cornerRadius"];
  rover.fromValue=@52.5;rover.toValue=@22;rover.mass=1;rover.stiffness=400;rover.damping=60;rover.duration=.4;
@@ -92,10 +101,11 @@ int main(void){@autoreleasepool{
  // Cumulative radius animation stays rejected.
  rcol.additive=NO;rcol.fromValue=@52.5;rcol.toValue=@22;rcol.cumulative=YES;n.cornerRadius=22;
  CHECK(!C18SliderMapAnimation(rcol,C18SliderAnimationRadius,0,2.0/3,n,&ok)&&!ok);
- // Additive UIKit bounds.size animations with omitted toValue or fromValue.
+ // Additive UIKit bounds.size spring with explicit zero target succeeds; nil target rejected.
  CASpringAnimation *asize=[CASpringAnimation animationWithKeyPath:@"bounds.size"];
- CGSize dsz=CGSizeMake(-80,-210);
- asize.additive=YES;asize.fromValue=[NSValue valueWithBytes:&dsz objCType:@encode(CGSize)];asize.toValue=nil;
+ CGSize dsz=CGSizeMake(-80,-210), zsz=CGSizeZero;
+ asize.additive=YES;asize.fromValue=[NSValue valueWithBytes:&dsz objCType:@encode(CGSize)];
+ asize.toValue=[NSValue valueWithBytes:&zsz objCType:@encode(CGSize)];
  asize.mass=1;asize.stiffness=471.9377;asize.damping=36.931;asize.duration=.4;
  CASpringAnimation *asizem=(id)C18SliderMapAnimation(asize,C18SliderAnimationBounds,0,0,n,&ok);
  CHECK(ok&&asizem&&asizem.additive&&near(component(asizem.fromValue,@"bounds.size",0),-80)&&near(component(asizem.fromValue,@"bounds.size",1),-210)&&near(component(asizem.toValue,@"bounds.size",0),0)&&near(component(asizem.toValue,@"bounds.size",1),0));
@@ -103,16 +113,8 @@ int main(void){@autoreleasepool{
  CHECK(ok&&asizec&&asizec.additive);
  [asizec.fromValue getValue:&p size:sizeof p];CHECK(near(p.x,-40)&&near(p.y,-105));
  [asizec.toValue getValue:&p size:sizeof p];CHECK(near(p.x,0)&&near(p.y,0));
- // Additive with fromValue=nil and toValue set (defaults from -> 0).
- CABasicAnimation *afrom=[CABasicAnimation animationWithKeyPath:@"bounds.size.width"];
- afrom.additive=YES;afrom.fromValue=nil;afrom.toValue=@(-40);
- CABasicAnimation *afromm=(id)C18SliderMapAnimation(afrom,C18SliderAnimationCenter,0,0,n,&ok);
- CHECK(ok&&afromm&&near([afromm.fromValue doubleValue],0)&&near([afromm.toValue doubleValue],-20));
- // Additive with fromValue=nil, toValue=nil, byValue set (defaults from -> 0, to -> by).
- CABasicAnimation *aby=[CABasicAnimation animationWithKeyPath:@"bounds.size.height"];
- aby.additive=YES;aby.fromValue=nil;aby.toValue=nil;aby.byValue=@(-90);
- CABasicAnimation *abym=(id)C18SliderMapAnimation(aby,C18SliderAnimationCenter,0,0,n,&ok);
- CHECK(ok&&abym&&near([abym.fromValue doubleValue],0)&&near([abym.toValue doubleValue],-45));
+ asize.toValue=nil;
+ CHECK(!C18SliderMapAnimation(asize,C18SliderAnimationBounds,0,0,n,&ok)&&!ok);
  // Near-equal baseline comparison tolerance.
  CHECK(C18SliderValuesNearEqual(@52.5,@(52.5+1e-5),@"cornerRadius"));
  CHECK(!C18SliderValuesNearEqual(@52.5,@(52.5+1e-2),@"cornerRadius"));

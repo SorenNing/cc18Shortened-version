@@ -178,7 +178,7 @@ int main(void){@autoreleasepool{
  CHECK(glass.materialBackdropSublayer.animationKeys.count==0);
  printf("SLIDER_REAL_CA_CLOCK_OK direction=%s samples=%u assertions=%u maximum_error_pt=%.6f legacy_lag_pt=%.6f motion=%u negative_witnesses=%u (macOS CA + production install/layout, not iOS UIKit/raster pixels)\n",scenario ? "collapse" : "expand",samples,checks,(double)maximum,(double)lagMaximum,motion,negative);
  }
- // Real CC18 spring expand/collapse: additive bounds.size (toValue=nil) + >2x cornerRadius spring + material backdrop sublayer.
+ // Real CC18 spring expand/collapse: additive bounds.size (explicit zero target) + non-additive >2x cornerRadius spring (toValue=nil) + material backdrop sublayer.
  for(unsigned cc=0;cc<2;cc++) {
   BOOL collapse=(cc==1);
   CGRect from=collapse ? CGRectMake(0,0,150,360) : CGRectMake(0,0,70,150);
@@ -193,14 +193,15 @@ int main(void){@autoreleasepool{
   glass.layer.anchorPoint=native.anchorPoint;glass.layer.position=native.position;
   CHECK([glass prepareNativeClockBounds:native.bounds radius:rTo]);
   CASpringAnimation *bsz=[CASpringAnimation animationWithKeyPath:@"bounds.size"];
-  CGSize dsz=CGSizeMake(from.size.width-to.size.width,from.size.height-to.size.height);
-  bsz.additive=YES;bsz.fromValue=[NSValue valueWithBytes:&dsz objCType:@encode(CGSize)];bsz.toValue=nil;
+  CGSize dsz=CGSizeMake(from.size.width-to.size.width,from.size.height-to.size.height), zsz=CGSizeZero;
+  bsz.additive=YES;bsz.fromValue=[NSValue valueWithBytes:&dsz objCType:@encode(CGSize)];
+  bsz.toValue=[NSValue valueWithBytes:&zsz objCType:@encode(CGSize)];
   bsz.mass=1;bsz.stiffness=stiff;bsz.damping=damp;bsz.duration=dur;bsz.beginTime=.1;bsz.fillMode=kCAFillModeBoth;bsz.removedOnCompletion=NO;
   CASpringAnimation *pos=[CASpringAnimation animationWithKeyPath:@"position.y"];
-  pos.additive=YES;pos.fromValue=@(yFrom-yTo);pos.toValue=nil;
+  pos.additive=YES;pos.fromValue=@(yFrom-yTo);pos.toValue=@0;
   pos.mass=1;pos.stiffness=stiff;pos.damping=damp;pos.duration=dur;pos.beginTime=.1;pos.fillMode=kCAFillModeBoth;pos.removedOnCompletion=NO;
   CASpringAnimation *cr=[CASpringAnimation animationWithKeyPath:@"cornerRadius"];
-  cr.fromValue=@(rFrom);cr.toValue=@(rTo);
+  cr.fromValue=@(rFrom);cr.toValue=nil;
   cr.mass=1;cr.stiffness=stiff;cr.damping=damp;cr.duration=dur;cr.beginTime=.1;cr.fillMode=kCAFillModeBoth;cr.removedOnCompletion=NO;
   [native addAnimation:bsz forKey:@"bounds.size"];
   CHECK([glass copyNativeClockAnimation:bsz forKey:@"bounds.size" fromLayer:native inside:NO]);

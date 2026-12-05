@@ -163,14 +163,11 @@ static inline BOOL C18SliderAnimationEndpoints(CABasicAnimation *a,CALayer *nati
     if (a.byValue && !b) return NO;
     if (!f && t && b) { for(NSUInteger i=0;i<n;i++)from[i]=to[i]-by[i]; f=YES; }
     if (!f) {
-        if (a.additive) { memset(from,0,4*sizeof(CGFloat)); f=YES; }
-        else f=C18SliderAnimationRead([(native.presentationLayer ?: native) valueForKeyPath:key],key,from);
+        if (a.additive) return NO; // QuartzCore does not default omitted additive endpoints to zero
+        f=C18SliderAnimationRead([(native.presentationLayer ?: native) valueForKeyPath:key],key,from);
     }
     if (!t && f && b) { for(NSUInteger i=0;i<n;i++)to[i]=from[i]+by[i]; t=YES; }
-    if (!t) {
-        if (a.additive) { memset(to,0,4*sizeof(CGFloat)); t=YES; }
-        else t=C18SliderAnimationRead([native valueForKeyPath:key],key,to);
-    }
+    if (!t && !a.additive) t=C18SliderAnimationRead([native valueForKeyPath:key],key,to);
     return f && t;
 }
 static inline CAAnimation *C18SliderMapAnimationDepth(CAAnimation *a,C18SliderAnimationTarget target,
