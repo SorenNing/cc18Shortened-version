@@ -96,7 +96,7 @@ print('GLASS_INTEGRATION_SOURCE_OK (not UIKit runtime verification)')
 import hashlib
 assert 'static C18EdgePixel C18EvaluateEdge' in renderer and 'C18GlassRoundedRectAxis' in (root/'C18GlassMath.h').read_text()
 assert 'C18RenderShadow' in renderer and 'BYTE_EXACT_PRODUCTION_OK' in (root/'tools/test_glass_performance.py').read_text()
-assert 'colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.20' in renderer
+assert '_tintLayer' not in renderer and 'colorWithRed:0.38 green:0.43 blue:0.52' not in renderer
 assert 'tint.backgroundColor=[UIColor colorWithWhite:0.40 alpha:' not in host
 for name,call in [('Slider','C18GlassVisitSlider(view,scope,seen)'),('Connectivity','C18GlassVisitConnectivity(view,scope,seen)'),('Panels','C18GlassVisitPanels(shell,shellRoot,seen)')]:
     assert '#include "C18Glass'+name+'.inc"' in host and call in host
@@ -151,9 +151,24 @@ assert track.index('!C18SliderWithin(old.anchor,slider)') < track.index('C18Glas
 assert '[seen addObject:old.anchor];' in track and 'C18GlassApplyVisibility(old);' in track
 assert '!finishingCollapse && C18SliderRetainReparentedBinding(b,shellRoot)' in host
 retain=slider.split('static BOOL C18SliderRetainReparentedBinding(',1)[1].split('static void C18SliderBeginShellTransition',1)[0]
-assert 'c18SliderGeneration!=C18FivePresentationGeneration()' in retain
-assert 'CACurrentMediaTime()>c18SliderDeadline' in retain
-assert 'C18GlassDedicatedMaterial(binding.anchor)' in retain
+assert 'C18SliderOwnsReparentedBinding(binding,root)' in retain
+assert 'C18SliderSyncGeometry(binding.sliderOwner)' in retain
+assert 'c18SliderDeadline' not in retain and 'c18SliderAnimating' not in retain
+ownership=slider.split('static BOOL C18SliderOwnsReparentedBinding(',1)[1].split('// During expand/collapse',1)[0]
+assert 'selection.binding!=binding' in ownership and 'C18GlassDedicatedMaterial(anchor)' in ownership
+assert 'objc_getAssociatedObject(anchor,&bindingKey)!=binding' in ownership
+adopt=slider.split('static void C18SliderAdoptBinding(',1)[1].split('static void C18SliderTrack(',1)[0]
+assert 'binding.sliderOwner=slider;' in adopt and '@property(nonatomic, weak) UIView *sliderOwner;' in host
+assert 'if (oldSelection.binding==binding) oldSelection.binding=nil;' in adopt
+assert '[c18SliderAnimating removeObject:previous];' in adopt
+assert 'C18SliderAdoptBinding(slider,selection,binding);' in track
+stale=track.split('if (old && old.sliderOwner!=slider)',1)[1].split('// A live, already-owned material',1)[0]
+assert 'selection.binding=nil;' in stale and 'old=nil;' in stale and 'C18GlassDetach' not in stale
+assert track.index('old.sliderOwner!=slider') < track.index('C18GlassDetach(old)')
+assert 'c18SliderDeadline' not in ownership and 'c18SliderAnimating' not in ownership
+external=track.split('// A live, already-owned material',1)[1].split('UIView *anchor=nil;',1)[0]
+assert 'C18SliderOwnsReparentedBinding' in external and 'c18SliderAnimating' not in external
+assert 'CACurrentMediaTime()' not in external
 print('SLIDER_REPARENT_HANDOFF_GUARDS_OK (source scope; native animation not simulated)')
 
 assert 'colorWithWhite:0.40 alpha:0.30' in renderer and '_neutralTintLayer' in renderer
@@ -164,7 +179,7 @@ print('ALL_MODULES_EDGE_FLASH_AND_TINT_OK')
 
 assert 'C18GlowProfile(depth / 1.05, dark) * (1.30 * 1.40)' in renderer
 assert 'colorWithRed:0.46 green:0.44 blue:0.41 alpha:0.10' in renderer
-assert '@[_tintLayer,_neutralTintLayer,_warmTintLayer]' in renderer
+assert '@[_neutralTintLayer,_warmTintLayer]' in renderer
 assert '_warmTintLayer.hidden=YES' in renderer
 refresh=renderer.split('- (void)c18RefreshGeometry {',1)[1].split('- (void)c18LayoutTints:',1)[0]
 assert 'if (_installedRaster) [self c18RetargetRaster:spec]' in refresh

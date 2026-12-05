@@ -1,4 +1,4 @@
-name: Build CC18 1.0.14 GlassPlatter
+name: Build CC18 1.0.15 GlassPlatter
 on:
   workflow_dispatch:
 permissions:
@@ -31,6 +31,7 @@ jobs:
           python3 tools/test_edit_accessories.py
           python3 tools/test_edit_handle_position.py
           python3 tools/test_glass_performance.py
+          python3 tools/test_slider_ownership.py
           python3 tools/test_transition_raster.py
       - name: Compile and sign companion
         shell: bash
@@ -88,10 +89,10 @@ jobs:
         run: python3 tools/verify_delivery.py
       - uses: actions/upload-artifact@v4
         with:
-          name: CC18-1.0.14-GlassPlatter-dual
+          name: CC18-1.0.15-GlassPlatter-dual
           path: |
-            dist/com.ning.controlcenter18_1.0.14_iphoneos-arm64.deb
-            dist/com.ning.controlcenter18_1.0.14_iphoneos-arm64e.deb
+            dist/com.ning.controlcenter18_1.0.15_iphoneos-arm64.deb
+            dist/com.ning.controlcenter18_1.0.15_iphoneos-arm64e.deb
             build/package-validation.json
             build/retained-seven-validation.json
           if-no-files-found: error

@@ -58,6 +58,7 @@ static void C18SliderStopObserving(void) {
     [c18SliderLink invalidate]; c18SliderLink=nil;
     for (UIView *slider in c18SliderAnimating.allObjects) {
         C18SliderSelection *selection=objc_getAssociatedObject(slider,&c18SliderSelectionKey);
+        if (selection.binding.sliderOwner!=slider) continue;
         C18SliderAlignLayer(slider,selection,NO);
         if (selection.followingGeometry) {
             [selection.binding.glass endTransitionGeometry];
@@ -71,6 +72,21 @@ static BOOL C18SliderCanFollowAnchor(UIView *slider, UIView *anchor) {
     UIView *root=C18GlassIvar(C18FiveLiveShell(),"_root");
     return root && slider && anchor && slider.window && slider.window==anchor.window &&
         [slider isDescendantOfView:root] && [anchor isDescendantOfView:root];
+}
+
+static BOOL C18SliderOwnsReparentedBinding(C18GlassBinding *binding, UIView *root) {
+    UIView *slider=binding.sliderOwner;
+    UIView *anchor=binding.anchor;
+    C18SliderSelection *selection=slider ? objc_getAssociatedObject(slider,&c18SliderSelectionKey) : nil;
+    if (!binding || binding.inside || !root || binding.shellRoot!=root || !binding.module ||
+        !slider || !anchor || selection.binding!=binding || objc_getAssociatedObject(anchor,&bindingKey)!=binding ||
+        !C18SliderCanFollowAnchor(slider,anchor) || !C18GlassSliderMaterial(anchor) ||
+        !C18GlassDedicatedMaterial(anchor) || anchor.interactions.count) return NO;
+    UIView *fill=C18FiveObject(slider,sel_registerName("valueIndicatorClippingView"));
+    UIView *glyph=C18FiveObject(slider,sel_registerName("glyphContainerView"));
+    if (![fill isKindOfClass:UIView.class]) fill=nil;
+    if (![glyph isKindOfClass:UIView.class]) glyph=nil;
+    return !C18SliderRelated(anchor,fill) && !C18SliderRelated(anchor,glyph);
 }
 
 // During expand/collapse Control Center can reparent the native slider's
@@ -101,7 +117,8 @@ static void C18SliderAlignLayer(UIView *slider, C18SliderSelection *selection, B
     // The anchor may temporarily leave the slider subtree while the native
     // expanded module reparents it. Keep following it as long as both views
     // remain in the active Control Center root and same window.
-    if (!C18SliderCanFollowAnchor(slider,anchor) || !C18SliderRehomeGlass(binding,anchor)) return;
+    if (!binding || binding.sliderOwner!=slider || !C18SliderCanFollowAnchor(slider,anchor) ||
+        !C18SliderRehomeGlass(binding,anchor)) return;
     CALayer *layer=livePresentation ? (anchor.layer.presentationLayer ?: anchor.layer) : anchor.layer;
     if (!C18GlassFiniteRect(layer.bounds) || !CATransform3DIsAffine(layer.transform) ||
         !isfinite(layer.position.x) || !isfinite(layer.position.y)) return;
@@ -146,6 +163,11 @@ static void C18SliderAlignLayer(UIView *slider, C18SliderSelection *selection, B
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     for (UIView *slider in c18SliderAnimating.allObjects) {
         C18SliderSelection *selection=objc_getAssociatedObject(slider,&c18SliderSelectionKey);
+        if (selection.binding && selection.binding.sliderOwner!=slider) {
+            selection.binding=nil;
+            [c18SliderAnimating removeObject:slider];
+            continue;
+        }
         UIView *anchor=selection.binding.anchor;
         if (!slider.window || ![slider isDescendantOfView:root] || !anchor) {
             C18SliderAlignLayer(slider,selection,NO);
@@ -175,7 +197,7 @@ static void C18SliderSyncGeometry(UIView *slider) {
     C18SliderSelection *selection=objc_getAssociatedObject(slider,&c18SliderSelectionKey);
     C18GlassBinding *binding=selection.binding;
     UIView *anchor=binding.anchor;
-    if (!binding || !anchor || !binding.glass.superview) return;
+    if (!binding || binding.sliderOwner!=slider || !anchor || !binding.glass.superview) return;
     NSUInteger generation=C18FivePresentationGeneration();
     if (!generation) return;
     [CATransaction begin]; [CATransaction setDisableActions:YES];
@@ -205,6 +227,17 @@ static void C18SliderSyncGeometry(UIView *slider) {
     [CATransaction commit];
 }
 
+static void C18SliderAdoptBinding(UIView *slider, C18SliderSelection *selection, C18GlassBinding *binding) {
+    UIView *previous=binding.sliderOwner;
+    if (previous && previous!=slider) {
+        C18SliderSelection *oldSelection=objc_getAssociatedObject(previous,&c18SliderSelectionKey);
+        if (oldSelection.binding==binding) oldSelection.binding=nil;
+        [c18SliderAnimating removeObject:previous];
+    }
+    selection.binding=binding;
+    binding.sliderOwner=slider;
+}
+
 static void C18SliderTrack(UIView *slider, UIView *scope, NSMutableSet<UIView *> *seen) {
     if (!C18GlassVisibleInModule(slider,scope)) return;
     UIView *fill=C18FiveObject(slider,sel_registerName("valueIndicatorClippingView"));
@@ -216,16 +249,18 @@ static void C18SliderTrack(UIView *slider, UIView *scope, NSMutableSet<UIView *>
     BOOL explicitBG=C18SliderOnTrack(bg,slider,fill,glyph);
     C18SliderSelection *selection=objc_getAssociatedObject(slider,&c18SliderSelectionKey);
     C18GlassBinding *old=selection.binding;
+    // A native material can be reused by another slider. Drop a stale local
+    // selection without detaching the new owner's live binding.
+    if (old && old.sliderOwner!=slider) {
+        selection.binding=nil;
+        [c18SliderAnimating removeObject:slider];
+        old=nil;
+    }
     // A live, already-owned material can move out of the slider subtree.
     // Do not let discovery detach that binding before the geometry follower
     // has moved its sibling overlay to the material's new parent.
-    if (old && !old.inside && !C18SliderWithin(old.anchor,slider) &&
-        old.shellRoot==C18GlassIvar(C18FiveLiveShell(),"_root") &&
-        C18SliderCanFollowAnchor(slider,old.anchor) &&
-        !C18SliderRelated(old.anchor,fill) && !C18SliderRelated(old.anchor,glyph) &&
-        C18GlassSliderMaterial(old.anchor) && C18GlassDedicatedMaterial(old.anchor) &&
-        (CACurrentMediaTime()<c18SliderArmUntil || C18GlassChainInFlight(old.anchor) ||
-         [c18SliderAnimating containsObject:slider])) {
+    if (!C18SliderWithin(old.anchor,slider) &&
+        C18SliderOwnsReparentedBinding(old,C18GlassIvar(C18FiveLiveShell(),"_root"))) {
         C18SliderSyncGeometry(slider);
         [seen addObject:old.anchor];
         C18GlassApplyVisibility(old);
@@ -278,7 +313,7 @@ static void C18SliderTrack(UIView *slider, UIView *scope, NSMutableSet<UIView *>
         selection=[C18SliderSelection new];
         objc_setAssociatedObject(slider,&c18SliderSelectionKey,selection,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    selection.binding=binding;
+    C18SliderAdoptBinding(slider,selection,binding);
     // Always sample newly bound/reparented tracks. Animation keys may not exist
     // yet inside UIView's animation block, and may live on a parent rotor.
     C18SliderSyncGeometry(slider);
@@ -341,18 +376,13 @@ static BOOL C18SliderObservedAnchor(UIView *anchor) {
 }
 
 static BOOL C18SliderRetainReparentedBinding(C18GlassBinding *binding, UIView *root) {
-    if (!binding || binding.inside || binding.shellRoot!=root ||
-        c18SliderGeneration!=C18FivePresentationGeneration() ||
-        CACurrentMediaTime()>c18SliderDeadline || !C18GlassSliderMaterial(binding.anchor) ||
-        !C18GlassDedicatedMaterial(binding.anchor)) return NO;
-    for (UIView *slider in c18SliderAnimating.allObjects) {
-        C18SliderSelection *selection=objc_getAssociatedObject(slider,&c18SliderSelectionKey);
-        if (selection.binding!=binding || !C18SliderCanFollowAnchor(slider,binding.anchor)) continue;
-        C18SliderAlignLayer(slider,selection,YES);
-        C18GlassApplyVisibility(binding);
-        return YES;
-    }
-    return NO;
+    if (!C18SliderOwnsReparentedBinding(binding,root)) return NO;
+    // Ownership survives the settled frame; the display link does not.
+    // SyncGeometry uses model geometry at rest and only arms a bounded
+    // presentation follower when there is an actual native transition.
+    C18SliderSyncGeometry(binding.sliderOwner);
+    C18GlassApplyVisibility(binding);
+    return YES;
 }
 
 static void C18SliderBeginShellTransition(id shell,id module) {

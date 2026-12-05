@@ -364,7 +364,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
 @interface C18GlassView () {
     UIVisualEffectView *_material;
     CALayer *_gaussianLayer;
-    CALayer *_tintLayer, *_neutralTintLayer, *_warmTintLayer, *_shadowLayer, *_shadeLayer, *_glowLayer;
+    CALayer *_neutralTintLayer, *_warmTintLayer, *_shadowLayer, *_shadeLayer, *_glowLayer;
     CAShapeLayer *_resizeRim, *_resizeShadow;
     C18GlassRequest *_activeRequest;
     C18GlassRaster *_installedRaster;
@@ -430,10 +430,6 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     // of the module's labels, glyphs or value fill above this glass plate.
     _gaussianLayer=C18CreateGaussianBackdrop();
     if (_gaussianLayer) [self.layer insertSublayer:_gaussianLayer above:_material.layer];
-    _tintLayer=[CALayer layer];
-    _tintLayer.backgroundColor=[UIColor colorWithRed:0.38 green:0.43 blue:0.52 alpha:0.20].CGColor;
-    _tintLayer.hidden=YES;
-    [self.layer addSublayer:_tintLayer];
     _neutralTintLayer=[CALayer layer];
     _neutralTintLayer.backgroundColor=[UIColor colorWithWhite:0.40 alpha:0.30].CGColor;
     _neutralTintLayer.hidden=YES;
@@ -583,7 +579,6 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     [CATransaction setDisableActions:YES];
     _material.hidden = YES;
     _gaussianLayer.hidden = YES;
-    _tintLayer.hidden=YES;
     _neutralTintLayer.hidden=YES;
     _warmTintLayer.hidden=YES;
     _resizeRim.hidden=_resizeShadow.hidden=YES;
@@ -673,7 +668,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
 
 - (void)c18LayoutTints:(CGRect)body radius:(CGFloat)radius {
     C18LayoutGaussianBackdrop(_gaussianLayer,body,radius);
-    for (CALayer *layer in @[_tintLayer,_neutralTintLayer,_warmTintLayer]) {
+    for (CALayer *layer in @[_neutralTintLayer,_warmTintLayer]) {
         layer.frame=body;
         layer.cornerRadius=radius;
         layer.cornerCurve=kCACornerCurveCircular;

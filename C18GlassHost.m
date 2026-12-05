@@ -40,6 +40,7 @@ static Class materialClass;
 @property(nonatomic, strong) CAAnimation *nativeOpacityAnimation;
 @property(nonatomic, copy) void (^restoreOwnedAppearance)(void);
 @property(nonatomic, weak) UIView *shellRoot;
+@property(nonatomic, weak) UIView *sliderOwner;
 @property(nonatomic, weak) UIView *panelHost;
 @property(nonatomic) BOOL ownsMask;
 @property(nonatomic) BOOL replace;
