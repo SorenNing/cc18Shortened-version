@@ -142,10 +142,25 @@ assert 'static BOOL C18SliderCanFollowAnchor(UIView *slider, UIView *anchor)' in
 assert '[slider isDescendantOfView:root] && [anchor isDescendantOfView:root]' in slider
 assert 'static BOOL C18SliderRehomeGlass(C18GlassBinding *binding, UIView *anchor)' in slider
 assert 'UIView *host=binding.inside ? anchor : anchor.superview;' in slider
-align=slider.split('static void C18SliderAlignLayer(',1)[1].split('@interface C18SliderSpringObserver',1)[0]
+align=slider.split('static BOOL C18SliderAlignLayer(UIView *slider, C18SliderSelection *selection, BOOL livePresentation) {',1)[1].split('@interface C18SliderSpringObserver',1)[0]
 assert 'C18SliderCanFollowAnchor(slider,anchor)' in align
 assert 'C18SliderRehomeGlass(binding,anchor)' in align
 assert 'C18GlassVisibleInModule(anchor,slider)' not in align
+assert align.index('C18SliderSampleGeometry(') < align.index('C18SliderRehomeGlass(')
+assert align.index('binding.geometrySynchronized=NO;') < align.index('C18SliderSampleGeometry(')
+assert align.index('binding.geometrySynchronized=YES;') < align.index('C18GlassApplyVisibility(binding);')
+assert 'binding.module &&' in align
+assert 'CATransform3DEqualToTransform(sample.sublayerTransform,CATransform3DIdentity)' in align
+visibility=host.split('static void C18GlassApplyVisibility(C18GlassBinding *b) {',1)[1].split('@implementation C18GlassBinding',1)[0]
+assert visibility.index('!b.module') < visibility.index('C18GlassRestoreMask(b);') < visibility.index('return;')
+assert 'C18SliderUpdateColorLease(b);' in visibility
+assert 'if (b && b.sliderOwner)' in host
+assert 'if (b && b.sliderTrack && b.sliderOwner)' not in host
+assert 'binding.restoreOwnedAppearance=^{ [lease restore]; };' in slider
+assert '!binding.geometrySynchronized) { [self restore]; return; }' in slider
+hook=slider.split('static void C18SliderSyncHook(',1)[1].split('#define C18_SLIDER_CLASS_HOOKS',1)[0]
+assert hook.index('C18SliderBackgroundChanged') < hook.index('C18SliderRefreshOwner(')
+assert 'C18SliderBackgroundChanged(slider,binding)' in slider
 track=slider.split('static void C18SliderTrack(',1)[1].split('static BOOL C18GlassVisitSlider',1)[0]
 assert track.index('!C18SliderWithin(old.anchor,slider)') < track.index('C18GlassDetach(old)')
 assert '[seen addObject:old.anchor];' in track and 'C18GlassApplyVisibility(old);' in track
@@ -197,7 +212,7 @@ assert 'C18MediaSettledFrames>=2' in host
 assert 'C18GlassSettledFrames' in host and 'C18GlassSettledFrames' in slider
 assert 'CACurrentMediaTime()+0.6' not in slider
 assert 'C18GlassChainInFlight(anchor)' in slider
-stop=slider.split('static void C18SliderStopObserving(void) {',1)[1].split('static void C18SliderAlignLayer(',1)[0]
+stop=slider.split('static void C18SliderStopObserving(void) {',1)[1].split('static BOOL C18SliderCanFollowAnchor(',1)[0]
 assert stop.index('C18SliderAlignLayer(slider,selection,NO)') < stop.index('if (selection.followingGeometry)')
 print('MEDIA_SLIDER_SETTLED_HANDOFF_OK (production helper execution + source guards)')
 
@@ -211,8 +226,8 @@ expand=host.split('static void C18GlassExpand(',1)[1].split('// The native anima
 assert expand.index('C18SliderBeginShellTransition')<expand.index('if (expandOriginal)')
 assert 'C18GlassGeometryAnimation' in host and 'v=v.superview' in host
 assert 'C18SliderObservedAnchor(anchor)' in host
-assert '(CGRect){CGPointZero,layer.bounds.size}' in slider
-assert 'glass.layer.position=CGPointMake(CGRectGetMidX(layer.bounds),CGRectGetMidY(layer.bounds))' in slider
+assert '(CGRect){CGPointZero,bounds.size}' in slider
+assert 'glass.layer.position=CGPointMake(CGRectGetMidX(bounds),CGRectGetMidY(bounds))' in slider
 assert 'glass.layer.transform=CATransform3DIdentity' in slider
 print('PRECOMMIT_PARENT_CHAIN_CURRENT_RADIUS_OK (not device)')
 

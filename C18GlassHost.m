@@ -1,6 +1,7 @@
 #import "C18GlassHost.h"
 #import "C18GlassView.h"
 #import "C18GlassMath.h"
+#import "C18SliderGeometry.h"
 #import "C18HookRuntime.h"
 #import "C18Five.h"
 #import <QuartzCore/QuartzCore.h>
@@ -45,6 +46,7 @@ static Class materialClass;
 @property(nonatomic) BOOL ownsMask;
 @property(nonatomic) BOOL replace;
 @property(nonatomic) BOOL sliderTrack;
+@property(nonatomic) BOOL geometrySynchronized;
 @property(nonatomic) BOOL inside;
 @end
 
@@ -122,6 +124,8 @@ static NSUInteger C18MediaSettledFrames;
 static void C18MediaStop(void);
 static void C18GlassQueueRefresh(void);
 static void C18SliderStopObserving(void);
+static void C18SliderSyncGeometry(UIView *slider);
+static void C18SliderUpdateColorLease(C18GlassBinding *binding);
 static void C18SliderRefreshOwner(UIView *owner);
 static void C18SliderBeginShellTransition(id shell, id module);
 static BOOL C18SliderObservedAnchor(UIView *anchor);
@@ -144,12 +148,14 @@ static void C18GlassDetach(C18GlassBinding *b) {
 }
 static void C18GlassApplyVisibility(C18GlassBinding *b) {
     UIView *a=b.anchor;
-    if (!a || !b.module || !b.glass.superview) return;
-    if (!b.glass.ready) {
+    if (!a || !b.module || !b.glass.superview || !b.glass.ready ||
+        (b.sliderOwner && !b.geometrySynchronized)) {
         C18GlassRestoreMask(b);
+        C18SliderUpdateColorLease(b);
         b.glass.hidden=YES;
         return;
     }
+    C18SliderUpdateColorLease(b);
     // Do not hand a material back during transient native alpha/hidden values.
     // Reapply only our own mask and never overwrite a native replacement mask.
     if (b.replace && b.glass.ready && (!b.blank || a.layer.mask!=b.blank)) {
@@ -181,7 +187,7 @@ static void C18GlassApplyVisibility(C18GlassBinding *b) {
         UIView *owner=a.superview;
         while (owner && owner!=b.module && !C18GlassSliderView(owner) &&
                !C18GlassIs(owner,"MRUContinuousSliderView")) owner=owner.superview;
-        b.glass.hidden=(owner && owner.hidden) || !b.glass.ready;
+        b.glass.hidden=!b.geometrySynchronized || (owner && owner.hidden) || !b.glass.ready;
         b.glass.layer.opacity=1.0;
         [b.glass.layer removeAnimationForKey:@"c18.native.opacity"];
         b.nativeOpacityAnimation=nil;
@@ -308,6 +314,17 @@ static void C18GlassBind(UIView *anchor, UIView *module, BOOL replace, BOOL insi
         }
     }
     C18GlassBinding *b=objc_getAssociatedObject(anchor,&bindingKey);
+    // Slider-owned geometry has exactly one writer. The generic sweep can run
+    // between native reparent and display-link sampling; never move this plate
+    // from model geometry or overwrite it with an unrelated presentation tree.
+    if (b && b.sliderOwner) {
+        b.module=module;
+        b.shellRoot=C18GlassIvar(C18FiveLiveShell(),"_root");
+        [seen addObject:anchor];
+        C18SliderSyncGeometry(b.sliderOwner);
+        C18GlassApplyVisibility(b);
+        return;
+    }
     if (b) {
         if (b.replace!=replace || b.inside!=inside) C18GlassRestoreMask(b);
         b.replace=replace; b.module=module; b.inside=inside; b.sliderTrack=sliderTrack;

@@ -5,7 +5,8 @@ from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 slider=(root/'C18GlassSlider.inc').read_text()
 def function(name):
-    signature='static void ' if name=='C18SliderAdoptBinding' else 'static BOOL '
+    signature=('static UIView *' if name=='C18SliderCurrentBackground' else
+               'static void ' if name in ('C18SliderAdoptBinding','C18SliderSyncHook') else 'static BOOL ')
     start=slider.index(signature+name+'(')
     brace=slider.index('{',start);depth=1;i=brace+1
     while depth:
@@ -18,22 +19,34 @@ prefix=r'''
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include <assert.h>
+#include <string.h>
 @interface UIView : NSObject
 @property(nonatomic,weak) UIView *parent;
 @property(nonatomic,strong) UIView *window;
+@property(nonatomic,strong) UIView *backgroundView;
 @property(nonatomic,strong) UIView *valueIndicatorClippingView;
 @property(nonatomic,strong) UIView *glyphContainerView;
 @property(nonatomic,strong) NSArray *interactions;
 @property(nonatomic) BOOL material;
 @property(nonatomic) BOOL dedicated;
 - (BOOL)isDescendantOfView:(UIView *)view;
+- (UIView *)superview;
 @end
 @implementation UIView
+- (UIView *)superview { return _parent; }
 - (BOOL)isDescendantOfView:(UIView *)view {
     for (UIView *p=self;p;p=p.parent) if(p==view) return YES;
     return NO;
 }
 @end
+@interface UIControl : UIView @end
+@implementation UIControl @end
+@interface UIImageView : UIView @end
+@implementation UIImageView @end
+@interface UILabel : UIView @end
+@implementation UILabel @end
+@interface C18GlassView : UIView @end
+@implementation C18GlassView @end
 @interface C18GlassBinding : NSObject
 @property(nonatomic,weak) UIView *sliderOwner;
 @property(nonatomic,weak) UIView *anchor;
@@ -51,9 +64,15 @@ prefix=r'''
 static char bindingKey,c18SliderSelectionKey;
 static UIView *liveRoot;
 static NSHashTable<UIView *> *c18SliderAnimating;
-static int syncCalls,visibilityCalls;
+static int syncCalls,visibilityCalls,refreshCalls;
+static UIView *lastRefresh;
 static id C18FiveLiveShell(void){ return liveRoot; }
-static UIView *C18GlassIvar(id shell,const char *ivar){ (void)ivar;return shell; }
+static UIView *C18GlassIvar(id shell,const char *ivar){
+ if (!strcmp(ivar,"_backgroundView")) return ((UIView *)shell).backgroundView;
+ return shell;
+}
+static BOOL C18GlassIs(id view,const char *name){ (void)view;(void)name;return NO; }
+static void C18SliderRefreshOwner(UIView *v){assert(v);refreshCalls++;lastRefresh=v;}
 static id C18FiveObject(id v,SEL s){ return [v respondsToSelector:s] ? ((id(*)(id,SEL))objc_msgSend)(v,s) : nil; }
 static BOOL C18GlassSliderMaterial(UIView *v){return v.material;}
 static BOOL C18GlassDedicatedMaterial(UIView *v){return v.dedicated;}
@@ -76,6 +95,24 @@ int main(void){@autoreleasepool {
  // No animator/deadline state exists: already settled external track stays owned.
  for(int i=0;i<120;i++) CHECK(C18SliderRetainReparentedBinding(b,root));
  CHECK(syncCalls==120 && visibilityCalls==120);
+ // A remains alive under the root while the getter changes to unrelated B.
+ UIView *backgroundB=[UIView new];backgroundB.parent=slider;backgroundB.window=win;
+ slider.backgroundView=backgroundB;
+ CHECK(C18SliderBackgroundChanged(slider,b));
+ CHECK(!C18SliderRetainReparentedBinding(b,root));
+ int oldRefresh=refreshCalls,oldSync=syncCalls;
+ C18SliderSyncHook(slider);
+ CHECK(refreshCalls==oldRefresh+1 && lastRefresh==slider && syncCalls==oldSync);
+ slider.backgroundView=nil;
+ CHECK(!C18SliderBackgroundChanged(slider,b));
+ CHECK(C18SliderRetainReparentedBinding(b,root));
+ // A wrapper getter around the same material is not a new background.
+ UIView *wrapper=[UIView new];wrapper.parent=slider;wrapper.window=win;
+ anchor.parent=wrapper;slider.backgroundView=wrapper;
+ CHECK(!C18SliderBackgroundChanged(slider,b));
+ oldSync=syncCalls;oldRefresh=refreshCalls;C18SliderSyncHook(slider);
+ CHECK(syncCalls==oldSync+1 && refreshCalls==oldRefresh);
+ anchor.parent=root;slider.backgroundView=nil;
  CHECK(!C18SliderRetainReparentedBinding(nil,root));
  CHECK(!C18SliderRetainReparentedBinding(b,nil));
  CHECK(!C18SliderRetainReparentedBinding(b,other));
@@ -140,7 +177,7 @@ int main(void){@autoreleasepool {
 start=slider.index('    if (old && old.sliderOwner!=slider)')
 end=slider.index('    // A live, already-owned material',start)
 track_guard='static C18GlassBinding *test_track_old(UIView *slider) {\nC18SliderSelection *selection=objc_getAssociatedObject(slider,&c18SliderSelectionKey);\nC18GlassBinding *old=selection.binding;\n'+slider[start:end]+'return old;\n}\n'
-source=prefix+'\n'.join(function(n) for n in ('C18SliderWithin','C18SliderRelated','C18SliderCanFollowAnchor','C18SliderOwnsReparentedBinding','C18SliderRetainReparentedBinding','C18SliderAdoptBinding'))+'\n'+track_guard+body
+source=prefix+'\n'.join(function(n) for n in ('C18SliderWithin','C18SliderRelated','C18SliderOnTrack','C18SliderCurrentBackground','C18SliderBackgroundChanged','C18SliderCanFollowAnchor','C18SliderOwnsReparentedBinding','C18SliderRetainReparentedBinding','C18SliderAdoptBinding','C18SliderSyncHook'))+'\n'+track_guard+body
 parser=argparse.ArgumentParser();parser.add_argument('--syntax-only',action='store_true');a=parser.parse_args()
 with tempfile.TemporaryDirectory() as d:
  p=Path(d);f=p/'ownership.m';f.write_text(source)
