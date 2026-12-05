@@ -1,6 +1,14 @@
-# CC18 八模块版 · 1.0.17 滑杆原生动画时钟同步
+# CC18 八模块版 · 1.0.18 滑杆弹簧圆角与无动画同步修复
 
 独立仓库 `SorenNing/cc18Shortened-version`，以软件源 1.0 的 79 文件快照为基线，不含已撤回的圆角滑块测试版。原核心仍由 `Vendor/baseline-*.deb` 提供。
+
+## 1.0.18 修复展开与收起退回原生深灰底材
+
+- **精确阻尼弹簧圆角安全下界（`C18SliderAnimation.h`）**：将 1.0.17 过严的 `radiusMin - radiusInset < radiusMax - radiusMin`（假设 100% 无阻尼过冲，导致紧凑 ~22pt ↔ 展开 ~52.5pt 跨度翻倍的 `CASpringAnimation` 必被拒绝）替换为精确的阻尼谐振子全局下界计算（`C18SliderSpringRadiusSafe`，覆盖欠阻尼、临界阻尼、过阻尼及无阻尼），正常通过 CC18 展开/收起弹簧，同时继续拦截真正会跌破 `C18BodyInset` 的强欠阻尼或 `cumulative` 动画。
+- **支持 CoreAnimation `additive` 省略端点语义（`C18SliderAnimation.h`）**：`C18SliderAnimationEndpoints` 对 `additive == YES` 且省略 `toValue` / `fromValue`（UIKit 弹簧动画常见写法）按 CoreAnimation 零增量补齐，不再误拒。
+- **隔离 UIKit 动画块污染并消除待镜像键闪切（`C18SliderClock.inc` / `C18GlassSlider.inc` / `C18GlassNativeClock.inc`）**：在 `UIView` 弹簧动画块内触发的时钟同步、可见性提交与滑杆刷新统一包裹 `[UIView performWithoutAnimation:]`，避免 `C18GlassView` / `_material` / 颜色租约被附加重复隐式动画；`C18SliderClockAdded` 延迟可见性提交直至镜像完成，消除瞬时撤玻璃/恢复原生的抖动；模型基线比较加入 `1e-4` 容差避免浮点抖动误触发回退。
+- **同步 `UIVisualEffectView` 内部背景子层（`C18GlassNativeClock.inc` / `C18GlassView.m`）**：镜像 `bounds` 与中心增量到 `_material.layer` 的等尺寸内部子层并弱引用记录清理，保证收起与展开双向的模糊背景与外框同步。
+- **回归扩展**：`test_slider_animation.py` 与 macOS 真实 CA 时钟测试 `test_slider_clock_presentation.py` 均新增 CC18 实参弹簧展开/收起（`70×150 r=22 ↔ 150×360 r=52.5`，`additive` `toValue=nil` + `cornerRadius` 弹簧 + 材质内部子层同步）用例；该测试仍非 iOS UIKit 真机发现或实机光栅验证，仍需设备复测。未改 30% 中性灰 / 10% 暖灰、光影公式、填充、图标或手势。
 
 ## 1.0.17 音量与亮度原生动画时间域同步
 

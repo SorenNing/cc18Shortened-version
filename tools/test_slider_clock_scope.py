@@ -43,4 +43,10 @@ assert 'C18SliderInstallNativeClock();' in definition(s,'C18GlassInstallSliders'
 assert 'C18SliderNativeClockSync(slider,selection)' in s
 assert 'colorWithWhite:0.40 alpha:0.30' in (R/'C18GlassView.m').read_text()
 assert 'colorWithRed:0.46 green:0.44 blue:0.41 alpha:0.10' in (R/'C18GlassView.m').read_text()
+assert 'C18SliderSpringRadiusSafe' in m and 'C18SliderValuesNearEqual' in m
+assert 'if (a.additive) { memset(to,0,4*sizeof(CGFloat)); t=YES; }' in m
+assert 'if (a.additive) { memset(from,0,4*sizeof(CGFloat)); f=YES; }' in m
+assert '[UIView performWithoutAnimation:' in c and '[UIView performWithoutAnimation:' in v and '[UIView performWithoutAnimation:' in s
+assert 'clock.pendingKey=key; clock.deferVisibility=YES;' in c
+assert 'C18NativeClockFullSublayer' in v and '_nativeClockSublayers' in v
 print('SLIDER_NATIVE_CLOCK_SOURCE_GUARDS_OK (scope/transaction/ABI/install/restore; not device)')

@@ -7,6 +7,8 @@
 @property(nonatomic,strong) NSMutableSet<NSString *> *mirroredKeys;
 @property(nonatomic,strong) NSMutableSet<NSString *> *blockedKeys;
 @property(nonatomic,strong) NSMutableDictionary<NSString *,NSDictionary *> *modelBaselines;
+@property(nonatomic,copy) NSString *pendingKey;
+@property(nonatomic) BOOL deferVisibility;
 @property(nonatomic) BOOL writing;
 @property(nonatomic) BOOL validGeometry;
 @property(nonatomic) BOOL blockedUnnamed;
@@ -44,7 +46,7 @@ static BOOL C18SliderNativeClockSync(UIView *slider, C18SliderSelection *selecti
     UIView *host=binding.inside ? anchor : anchor.superview;
     CGRect bounds=source.bounds;
     CGFloat radius=source.cornerRadius>0 ? source.cornerRadius : C18GlassNativeRadius(anchor);
-    BOOL valid=c18SliderNativeClockAvailable && glass && binding.sliderOwner==slider && clock.slider==slider && clock.source==source &&
+    __block BOOL valid=c18SliderNativeClockAvailable && glass && binding.sliderOwner==slider && clock.slider==slider && clock.source==source &&
         binding.module && C18SliderCanFollowAnchor(slider,anchor) && host &&
         source.superlayer==anchor.superview.layer && C18GlassFiniteRect(bounds) &&
         C18SliderAffineFinite(source.transform) && isfinite(radius) && radius>=0 &&
@@ -54,55 +56,60 @@ static BOOL C18SliderNativeClockSync(UIView *slider, C18SliderSelection *selecti
         C18SliderAffineFinite(source.sublayerTransform);
     if (binding.inside && !CATransform3DEqualToTransform(source.sublayerTransform,CATransform3DIdentity)) valid=NO;
     clock.writing=YES;
-    [CATransaction begin]; [CATransaction setDisableActions:YES];
-    binding.geometrySynchronized=NO;
-    if (valid) valid=C18SliderRehomeGlass(binding,anchor);
-    CGRect geometry=binding.inside ? (CGRect){CGPointZero,bounds.size} : bounds;
-    if (valid && (!CGRectEqualToRect(glass.bounds,geometry) ||
-        fabs(glass.glassCornerRadius-radius)>=0.01 || !glass.ready)) {
-        valid=[glass prepareNativeClockBounds:geometry radius:radius];
-        selection.followingGeometry=valid;
-    }
-    clock.validGeometry=valid;
-    if (valid) {
-        // The source and sibling have exactly the same local clock. An inside
-        // plate ALREADY inherits source time, transform and position: never
-        // apply those properties twice.
-        glass.layer.speed=binding.inside ? 1 : source.speed;
-        glass.layer.timeOffset=binding.inside ? 0 : source.timeOffset;
-        glass.layer.beginTime=binding.inside ? 0 : source.beginTime;
-        glass.layer.anchorPoint=binding.inside ? CGPointMake(.5,.5) : source.anchorPoint;
-        glass.layer.position=binding.inside ? CGPointMake(CGRectGetMidX(bounds),CGRectGetMidY(bounds)) : source.position;
-        glass.layer.transform=binding.inside ? CATransform3DIdentity : source.transform;
-        glass.layer.sublayerTransform=binding.inside ? CATransform3DIdentity : source.sublayerTransform;
-        if (!binding.inside) glass.layer.zPosition=source.zPosition;
-        NSSet<NSString *> *current=[NSSet setWithArray:source.animationKeys ?: @[]];
-        for (NSString *key in current)
-            if (![clock.mirroredKeys containsObject:key] &&
-                C18GlassGeometryAnimation([source animationForKey:key])) [clock.blockedKeys addObject:key];
-        for (NSString *key in clock.blockedKeys.allObjects)
-            if (![current containsObject:key]) [clock.blockedKeys removeObject:key];
-        for (NSString *key in clock.mirroredKeys.allObjects) if (![current containsObject:key]) {
-            [glass removeNativeClockAnimationForKey:key]; [clock.mirroredKeys removeObject:key];
-            [clock.modelBaselines removeObjectForKey:key];
+    [UIView performWithoutAnimation:^{
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        binding.geometrySynchronized=NO;
+        if (valid) valid=C18SliderRehomeGlass(binding,anchor);
+        CGRect geometry=binding.inside ? (CGRect){CGPointZero,bounds.size} : bounds;
+        CGFloat clampedRadius=MIN(radius,MIN(geometry.size.width,geometry.size.height)*0.5);
+        if (valid && (!CGRectEqualToRect(glass.bounds,geometry) ||
+            fabs(glass.glassCornerRadius-clampedRadius)>=0.01 || !glass.ready)) {
+            valid=[glass prepareNativeClockBounds:geometry radius:radius];
+            selection.followingGeometry=valid;
         }
-        // Absolute source animations were rebased once to our final model.
-        // If native changes that endpoint while the SAME animation is active,
-        // its absolute trajectory does not move but our additive base would.
-        // Fail closed until its keyed replacement arrives in this transaction.
-        for (NSString *key in clock.mirroredKeys.allObjects) {
-            NSDictionary *base=clock.modelBaselines[key];
-            for (NSString *path in base) if (![[source valueForKeyPath:path] isEqual:base[path]]) {
-                [clock.blockedKeys addObject:key]; break;
+        clock.validGeometry=valid;
+        if (valid) {
+            // The source and sibling have exactly the same local clock. An inside
+            // plate ALREADY inherits source time, transform and position: never
+            // apply those properties twice.
+            glass.layer.speed=binding.inside ? 1 : source.speed;
+            glass.layer.timeOffset=binding.inside ? 0 : source.timeOffset;
+            glass.layer.beginTime=binding.inside ? 0 : source.beginTime;
+            glass.layer.anchorPoint=binding.inside ? CGPointMake(.5,.5) : source.anchorPoint;
+            glass.layer.position=binding.inside ? CGPointMake(CGRectGetMidX(bounds),CGRectGetMidY(bounds)) : source.position;
+            glass.layer.transform=binding.inside ? CATransform3DIdentity : source.transform;
+            glass.layer.sublayerTransform=binding.inside ? CATransform3DIdentity : source.sublayerTransform;
+            if (!binding.inside) glass.layer.zPosition=source.zPosition;
+            NSString *pending=clock.pendingKey;
+            NSSet<NSString *> *current=[NSSet setWithArray:source.animationKeys ?: @[]];
+            for (NSString *key in current)
+                if (![key isEqualToString:pending] && ![clock.mirroredKeys containsObject:key] &&
+                    C18GlassGeometryAnimation([source animationForKey:key])) [clock.blockedKeys addObject:key];
+            for (NSString *key in clock.blockedKeys.allObjects)
+                if (![current containsObject:key]) [clock.blockedKeys removeObject:key];
+            for (NSString *key in clock.mirroredKeys.allObjects) if (![current containsObject:key]) {
+                [glass removeNativeClockAnimationForKey:key]; [clock.mirroredKeys removeObject:key];
+                [clock.modelBaselines removeObjectForKey:key];
             }
+            // Absolute source animations were rebased once to our final model.
+            // If native changes that endpoint while the SAME animation is active,
+            // its absolute trajectory does not move but our additive base would.
+            // Fail closed until its keyed replacement arrives in this transaction.
+            for (NSString *key in clock.mirroredKeys.allObjects) {
+                if ([key isEqualToString:pending]) continue;
+                NSDictionary *base=clock.modelBaselines[key];
+                for (NSString *path in base) if (!C18SliderValuesNearEqual([source valueForKeyPath:path],base[path],path)) {
+                    [clock.blockedKeys addObject:key]; break;
+                }
+            }
+            // A previously anonymous unsupported animation cannot be timed or
+            // removed by identity. Keep native paint until the next idle binding.
+            valid=!clock.blockedKeys.count && !clock.blockedUnnamed;
         }
-        // A previously anonymous unsupported animation cannot be timed or
-        // removed by identity. Keep native paint until the next idle binding.
-        valid=!clock.blockedKeys.count && !clock.blockedUnnamed;
-    }
-    binding.geometrySynchronized=valid;
-    C18GlassApplyVisibility(binding);
-    [CATransaction commit];
+        binding.geometrySynchronized=valid;
+        if (!clock.deferVisibility) C18GlassApplyVisibility(binding);
+        [CATransaction commit];
+    }];
     clock.writing=NO;
     return valid;
 }
@@ -161,29 +168,37 @@ static void C18SliderClockAdded(CALayer *source,CAAnimation *animation,NSString 
     C18SliderSelection *selection=objc_getAssociatedObject(clock.slider,&c18SliderSelectionKey);
     C18GlassBinding *binding=clock.binding;
     if (selection.binding!=binding) return;
+    clock.pendingKey=key; clock.deferVisibility=YES;
     C18SliderNativeClockSync(clock.slider,selection);
+    clock.pendingKey=nil; clock.deferVisibility=NO;
     clock.writing=YES;
-    [CATransaction begin]; [CATransaction setDisableActions:YES];
-    // A child inherits source.sublayerTransform; this representation is not
-    // supported by the inside paint path. Never double-apply it or guess.
-    BOOL supported=clock.validGeometry && key.length && !(binding.inside &&
-        C18SliderAnimationContainsPath(animation,@"sublayerTransform"));
-    if (supported) supported=[binding.glass copyNativeClockAnimation:animation forKey:key fromLayer:source inside:binding.inside];
-    if (supported) {
-        NSMutableDictionary *base=[NSMutableDictionary dictionary];
-        C18SliderClockCaptureModel(animation,source,base);
-        clock.modelBaselines[key]=base;
-        [clock.blockedKeys removeObject:key]; [clock.mirroredKeys addObject:key];
-        binding.geometrySynchronized=clock.validGeometry && !clock.blockedKeys.count && !clock.blockedUnnamed;
-        selection.followingGeometry=YES;
-    } else {
-        if (key.length) { [clock.blockedKeys addObject:key]; [binding.glass removeNativeClockAnimationForKey:key]; }
-        else clock.blockedUnnamed=YES;
-        binding.geometrySynchronized=NO;
-        NSLog(@"[CC18 SliderClock] native fallback for unsupported %@ %@",NSStringFromClass(animation.class),key ?: @"<unnamed>");
-    }
-    C18GlassApplyVisibility(binding);
-    [CATransaction commit]; clock.writing=NO;
+    [UIView performWithoutAnimation:^{
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        // A child inherits source.sublayerTransform; this representation is not
+        // supported by the inside paint path. Never double-apply it or guess.
+        BOOL supported=clock.validGeometry && key.length && !(binding.inside &&
+            C18SliderAnimationContainsPath(animation,@"sublayerTransform"));
+        if (supported) supported=[binding.glass copyNativeClockAnimation:animation forKey:key fromLayer:source inside:binding.inside];
+        if (supported) {
+            NSMutableDictionary *base=[NSMutableDictionary dictionary];
+            C18SliderClockCaptureModel(animation,source,base);
+            clock.modelBaselines[key]=base;
+            [clock.blockedKeys removeObject:key]; [clock.mirroredKeys addObject:key];
+            binding.geometrySynchronized=clock.validGeometry && !clock.blockedKeys.count && !clock.blockedUnnamed;
+            selection.followingGeometry=YES;
+        } else {
+            if (key.length) { [clock.blockedKeys addObject:key]; [binding.glass removeNativeClockAnimationForKey:key]; }
+            else clock.blockedUnnamed=YES;
+            binding.geometrySynchronized=NO;
+            NSString *kp=[animation isKindOfClass:CAPropertyAnimation.class] ? ((CAPropertyAnimation *)animation).keyPath : @"-";
+            int add=[animation isKindOfClass:CAPropertyAnimation.class] ? (int)((CAPropertyAnimation *)animation).additive : -1;
+            NSLog(@"[CC18 SliderClock] native fallback for unsupported %@ key=%@ kp=%@ add=%d valid=%d",
+                  NSStringFromClass(animation.class),key ?: @"<unnamed>",kp,add,(int)clock.validGeometry);
+        }
+        C18GlassApplyVisibility(binding);
+        [CATransaction commit];
+    }];
+    clock.writing=NO;
     // Observer only finalizes ownership/raster state. It NEVER writes a sampled
     // presentation value to this clock-coupled plate.
     C18SliderSyncGeometry(clock.slider);

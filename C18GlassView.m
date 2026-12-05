@@ -372,6 +372,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     C18GlassSpec _desiredSpec, _installedSpec;
     NSString *_desiredKey, *_installedKey, *_attemptedKey;
     NSMutableSet<NSString *> *_nativeClockKeys;
+    NSHashTable<CALayer *> *_nativeClockSublayers;
     CFAbsoluteTime _lastChange;
     BOOL _flushScheduled, _glassContinuousCorners, _followingTransition, _installedCompact;
 }

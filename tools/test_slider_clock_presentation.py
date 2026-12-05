@@ -32,13 +32,25 @@ static const CGFloat C18BodyInset=2.0/3.0,C18EdgeMargin=2,C18ShadowMargin=17;
 typedef struct {CGFloat width,height,radius,scale,shadowScale;size_t edgeWidth,edgeHeight,shadowWidth,shadowHeight;BOOL dark,continuous;} C18GlassSpec;
 @interface TestPlate : NSObject
 @property(nonatomic,strong) CALayer *layer;
+@property(nonatomic,strong) CALayer *backdropSublayer;
 @property(nonatomic) CGRect frame;
 @property(nonatomic) BOOL hidden;
 @end
 @implementation TestPlate
-- (instancetype)init {if((self=[super init])){_layer=[CALayer layer];_layer.actions=@{@"bounds":NSNull.null,@"position":NSNull.null,@"hidden":NSNull.null};}return self;}
+- (instancetype)init {
+ if((self=[super init])){
+  _layer=[CALayer layer];
+  _layer.actions=@{@"bounds":NSNull.null,@"position":NSNull.null,@"hidden":NSNull.null,@"cornerRadius":NSNull.null};
+  _backdropSublayer=[CALayer layer];
+  _backdropSublayer.actions=@{@"bounds":NSNull.null,@"position":NSNull.null,@"hidden":NSNull.null};
+  [_layer addSublayer:_backdropSublayer];
+ }return self;
+}
 - (CGRect)frame{return _layer.frame;}
-- (void)setFrame:(CGRect)r{_layer.frame=r;}
+- (void)setFrame:(CGRect)r{
+ _layer.frame=r;
+ _backdropSublayer.frame=(CGRect){CGPointZero,r.size};
+}
 - (BOOL)hidden{return _layer.hidden;}
 - (void)setHidden:(BOOL)v{_layer.hidden=v;}
 @end
@@ -50,6 +62,7 @@ static void C18LayoutGaussianBackdrop(CALayer *layer,CGRect body,CGFloat radius)
  NSObject *_installedRaster;
  C18GlassSpec _desiredSpec,_installedSpec;
  NSMutableSet<NSString *> *_nativeClockKeys;
+ NSHashTable<CALayer *> *_nativeClockSublayers;
 }
 @property(nonatomic,strong) CALayer *layer;
 @property(nonatomic,strong) NSObject *window;
@@ -64,6 +77,7 @@ static void C18LayoutGaussianBackdrop(CALayer *layer,CGRect body,CGFloat radius)
 - (void)removeNativeClockAnimationForKey:(NSString *)key;
 - (void)removeAllNativeClockAnimations;
 - (NSArray<CALayer *> *)paintLayers;
+- (CALayer *)materialBackdropSublayer;
 @end
 @implementation C18GlassView
 - (instancetype)init {
@@ -76,6 +90,7 @@ static void C18LayoutGaussianBackdrop(CALayer *layer,CGRect body,CGFloat radius)
  }return self;
 }
 - (NSArray<CALayer *> *)paintLayers{return @[_material.layer,_gaussianLayer,_neutralTintLayer,_warmTintLayer,_shadeLayer,_glowLayer,_shadowLayer];}
+- (CALayer *)materialBackdropSublayer{return _material.backdropSublayer;}
 - (CGRect)bounds{return self.layer.bounds;}
 - (void)setBounds:(CGRect)b{self.layer.bounds=b;}
 - (void)followTransitionBounds:(CGRect)b radius:(CGFloat)r{
@@ -146,6 +161,13 @@ int main(void){@autoreleasepool{
    CHECK(fabs(p.position.x-CGRectGetMidX(n.bounds))<.12);
    CHECK(fabs(p.position.y-CGRectGetMidY(n.bounds))<.12);
   }
+  CALayer *sub=glass.materialBackdropSublayer.presentationLayer;
+  CALayer *mat=glass.paintLayers[0].presentationLayer;
+  CHECK(sub&&mat);
+  CHECK(fabs(sub.bounds.size.width-mat.bounds.size.width)<.12);
+  CHECK(fabs(sub.bounds.size.height-mat.bounds.size.height)<.12);
+  CHECK(fabs(sub.position.x-CGRectGetMidX(mat.bounds))<.12);
+  CHECK(fabs(sub.position.y-CGRectGetMidY(mat.bounds))<.12);
   previous=n.bounds;previousPosition=n.position;
  }
  CHECK(samples>=24&&motion>=12&&negative>=8&&lagMaximum>1);
@@ -153,7 +175,75 @@ int main(void){@autoreleasepool{
  [native removeAnimationForKey:@"native.geometry"];[glass removeNativeClockAnimationForKey:@"native.geometry"];
  [CATransaction commit];[CATransaction flush];pump(.06);
  CHECK(glass.layer.animationKeys.count==0);for(CALayer *p in glass.paintLayers)CHECK(p.animationKeys.count==0);
+ CHECK(glass.materialBackdropSublayer.animationKeys.count==0);
  printf("SLIDER_REAL_CA_CLOCK_OK direction=%s samples=%u assertions=%u maximum_error_pt=%.6f legacy_lag_pt=%.6f motion=%u negative_witnesses=%u (macOS CA + production install/layout, not iOS UIKit/raster pixels)\n",scenario ? "collapse" : "expand",samples,checks,(double)maximum,(double)lagMaximum,motion,negative);
+ }
+ // Real CC18 spring expand/collapse: additive bounds.size (toValue=nil) + >2x cornerRadius spring + material backdrop sublayer.
+ for(unsigned cc=0;cc<2;cc++) {
+  BOOL collapse=(cc==1);
+  CGRect from=collapse ? CGRectMake(0,0,150,360) : CGRectMake(0,0,70,150);
+  CGRect to=collapse ? CGRectMake(0,0,70,150) : CGRectMake(0,0,150,360);
+  CGFloat rFrom=collapse ? 52.5 : 22.0, rTo=collapse ? 22.0 : 52.5;
+  CGFloat yFrom=collapse ? 360 : 300, yTo=collapse ? 300 : 360;
+  CGFloat dur=collapse ? .35 : .40, stiff=collapse ? 695.9668 : 471.9377, damp=collapse ? 52.7624 : 36.931;
+  [CATransaction begin];[CATransaction setDisableActions:YES];root.timeOffset=0;
+  native.speed=1;native.beginTime=0;native.timeOffset=0;
+  native.bounds=to;native.position=CGPointMake(300,yTo);native.cornerRadius=rTo;
+  glass.layer.speed=1;glass.layer.beginTime=0;glass.layer.timeOffset=0;
+  glass.layer.anchorPoint=native.anchorPoint;glass.layer.position=native.position;
+  CHECK([glass prepareNativeClockBounds:native.bounds radius:rTo]);
+  CASpringAnimation *bsz=[CASpringAnimation animationWithKeyPath:@"bounds.size"];
+  CGSize dsz=CGSizeMake(from.size.width-to.size.width,from.size.height-to.size.height);
+  bsz.additive=YES;bsz.fromValue=[NSValue valueWithBytes:&dsz objCType:@encode(CGSize)];bsz.toValue=nil;
+  bsz.mass=1;bsz.stiffness=stiff;bsz.damping=damp;bsz.duration=dur;bsz.beginTime=.1;bsz.fillMode=kCAFillModeBoth;bsz.removedOnCompletion=NO;
+  CASpringAnimation *pos=[CASpringAnimation animationWithKeyPath:@"position.y"];
+  pos.additive=YES;pos.fromValue=@(yFrom-yTo);pos.toValue=nil;
+  pos.mass=1;pos.stiffness=stiff;pos.damping=damp;pos.duration=dur;pos.beginTime=.1;pos.fillMode=kCAFillModeBoth;pos.removedOnCompletion=NO;
+  CASpringAnimation *cr=[CASpringAnimation animationWithKeyPath:@"cornerRadius"];
+  cr.fromValue=@(rFrom);cr.toValue=@(rTo);
+  cr.mass=1;cr.stiffness=stiff;cr.damping=damp;cr.duration=dur;cr.beginTime=.1;cr.fillMode=kCAFillModeBoth;cr.removedOnCompletion=NO;
+  [native addAnimation:bsz forKey:@"bounds.size"];
+  CHECK([glass copyNativeClockAnimation:bsz forKey:@"bounds.size" fromLayer:native inside:NO]);
+  [native addAnimation:pos forKey:@"position"];
+  CHECK([glass copyNativeClockAnimation:pos forKey:@"position" fromLayer:native inside:NO]);
+  [native addAnimation:cr forKey:@"cornerRadius"];
+  CHECK([glass copyNativeClockAnimation:cr forKey:@"cornerRadius" fromLayer:native inside:NO]);
+  [CATransaction commit];[CATransaction flush];pump(.06);
+  unsigned samples=0,motion=0,rMotion=0;CGFloat maxErr=0,maxRErr=0;
+  for(unsigned i=0;i<24;i++){
+   [CATransaction begin];[CATransaction setDisableActions:YES];root.timeOffset=.11+i*.016;[CATransaction commit];
+   [CATransaction flush];pump(.025);
+   CALayer *n=native.presentationLayer,*g=glass.layer.presentationLayer;CHECK(n&&g);samples++;
+   CGFloat e=error(n.bounds,g.bounds)+fabs(n.position.x-g.position.x)+fabs(n.position.y-g.position.y);
+   maxErr=fmax(maxErr,e);CHECK(e<.12);
+   if(error(n.bounds,native.bounds)>.5)motion++;
+   if(fabs(n.cornerRadius-rTo)>.5)rMotion++;
+   for(NSUInteger k=0;k<glass.paintLayers.count;k++){
+    CALayer *p=glass.paintLayers[k].presentationLayer;CHECK(p);
+    CGFloat margin=k<4 ? -C18BodyInset : (k==6?C18ShadowMargin:C18EdgeMargin);
+    CHECK(fabs(p.bounds.size.width-(n.bounds.size.width+2*margin))<.12);
+    CHECK(fabs(p.bounds.size.height-(n.bounds.size.height+2*margin))<.12);
+    CHECK(fabs(p.position.x-CGRectGetMidX(n.bounds))<.12);
+    CHECK(fabs(p.position.y-CGRectGetMidY(n.bounds))<.12);
+    if(k<4){
+     CGFloat re=fabs(p.cornerRadius-(n.cornerRadius-C18BodyInset));
+     maxRErr=fmax(maxRErr,re);CHECK(re<.12);
+    }
+   }
+   CALayer *sub=glass.materialBackdropSublayer.presentationLayer,*mat=glass.paintLayers[0].presentationLayer;
+   CHECK(sub&&mat);
+   CHECK(fabs(sub.bounds.size.width-mat.bounds.size.width)<.12);
+   CHECK(fabs(sub.bounds.size.height-mat.bounds.size.height)<.12);
+   CHECK(fabs(sub.position.x-CGRectGetMidX(mat.bounds))<.12);
+   CHECK(fabs(sub.position.y-CGRectGetMidY(mat.bounds))<.12);
+  }
+  CHECK(samples>=20&&motion>=6&&rMotion>=6);
+  [CATransaction begin];[CATransaction setDisableActions:YES];
+  [native removeAllAnimations];[glass removeAllNativeClockAnimations];
+  [CATransaction commit];[CATransaction flush];pump(.05);
+  CHECK(glass.layer.animationKeys.count==0);for(CALayer *p in glass.paintLayers)CHECK(p.animationKeys.count==0);
+  CHECK(glass.materialBackdropSublayer.animationKeys.count==0);
+  printf("SLIDER_REAL_CA_CC18_SPRING_OK direction=%s samples=%u assertions=%u max_geom_pt=%.6f max_radius_pt=%.6f motion=%u radius_motion=%u\n",collapse ? "collapse" : "expand",samples,checks,(double)maxErr,(double)maxRErr,motion,rMotion);
  }
  [win orderOut:nil];return 0;
 #endif

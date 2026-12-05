@@ -343,33 +343,35 @@ static void C18SliderSyncGeometry(UIView *slider) {
     BOOL coupled=(binding.sliderClock!=nil);
     NSUInteger generation=C18FivePresentationGeneration();
     if (!generation) return;
-    [CATransaction begin]; [CATransaction setDisableActions:YES];
-    BOOL animating=CACurrentMediaTime()<c18SliderArmUntil || C18GlassChainInFlight(anchor) ||
-        [c18SliderAnimating containsObject:slider];
-    if (animating) {
-        if (c18SliderLink && c18SliderGeneration!=generation) C18SliderStopObserving();
-        if (!c18SliderAnimating) c18SliderAnimating=[NSHashTable weakObjectsHashTable];
-        if (![c18SliderAnimating containsObject:slider]) selection.settledFrames=0;
-        [c18SliderAnimating addObject:slider];
-        c18SliderGeneration=generation;
-        c18SliderDeadline=CACurrentMediaTime()+3.0;
-        if (!c18SliderLink) {
-            c18SliderLink=[CADisplayLink displayLinkWithTarget:[C18SliderSpringObserver new] selector:@selector(tick:)];
-            [c18SliderLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    [UIView performWithoutAnimation:^{
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        BOOL animating=CACurrentMediaTime()<c18SliderArmUntil || C18GlassChainInFlight(anchor) ||
+            [c18SliderAnimating containsObject:slider];
+        if (animating) {
+            if (c18SliderLink && c18SliderGeneration!=generation) C18SliderStopObserving();
+            if (!c18SliderAnimating) c18SliderAnimating=[NSHashTable weakObjectsHashTable];
+            if (![c18SliderAnimating containsObject:slider]) selection.settledFrames=0;
+            [c18SliderAnimating addObject:slider];
+            c18SliderGeneration=generation;
+            c18SliderDeadline=CACurrentMediaTime()+3.0;
+            if (!c18SliderLink) {
+                c18SliderLink=[CADisplayLink displayLinkWithTarget:[C18SliderSpringObserver new] selector:@selector(tick:)];
+                [c18SliderLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+            }
+            if (coupled) C18SliderNativeClockSync(slider,selection);
+            else C18SliderAlignLayer(slider,selection,YES);
+        } else {
+            if (coupled) C18SliderFinishNativeClock(slider,selection);
+            else C18SliderAlignLayer(slider,selection,NO);
+            if (selection.followingGeometry) {
+                [binding.glass endTransitionGeometry];
+                selection.followingGeometry=NO;
+                [c18SliderAnimating removeObject:slider];
+                if (!c18SliderAnimating.count && c18SliderLink) C18SliderStopObserving();
+            }
         }
-        if (coupled) C18SliderNativeClockSync(slider,selection);
-        else C18SliderAlignLayer(slider,selection,YES);
-    } else {
-        if (coupled) C18SliderFinishNativeClock(slider,selection);
-        else C18SliderAlignLayer(slider,selection,NO);
-        if (selection.followingGeometry) {
-            [binding.glass endTransitionGeometry];
-            selection.followingGeometry=NO;
-            [c18SliderAnimating removeObject:slider];
-            if (!c18SliderAnimating.count && c18SliderLink) C18SliderStopObserving();
-        }
-    }
-    [CATransaction commit];
+        [CATransaction commit];
+    }];
 }
 
 static void C18SliderAdoptBinding(UIView *slider, C18SliderSelection *selection, C18GlassBinding *binding) {
@@ -503,10 +505,12 @@ static void C18SliderRefreshOwner(UIView *owner) {
     if (!NSThread.isMainThread || !owner.window) return;
     UIView *root=C18GlassIvar(C18FiveLiveShell(),"_root");
     if (!root || ![owner isDescendantOfView:root]) return;
-    [CATransaction begin]; [CATransaction setDisableActions:YES];
-    NSMutableSet<UIView *> *seen=[NSMutableSet set];
-    C18GlassVisitSlider(owner,owner,seen);
-    [CATransaction commit];
+    [UIView performWithoutAnimation:^{
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        NSMutableSet<UIView *> *seen=[NSMutableSet set];
+        C18GlassVisitSlider(owner,owner,seen);
+        [CATransaction commit];
+    }];
 }
 
 static BOOL C18SliderObservedAnchor(UIView *anchor) {

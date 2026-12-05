@@ -91,6 +91,68 @@ static inline NSString *C18SliderAnimationMapVector(NSString *key,C18SliderAnima
     }
     return nil;
 }
+static inline BOOL C18SliderValuesNearEqual(id a,id b,NSString *key) {
+    if (a==b) return YES;
+    NSUInteger n=C18SliderAnimationDimensions(key);
+    if (n) {
+        CGFloat va[4]={0},vb[4]={0};
+        if (C18SliderAnimationRead(a,key,va) && C18SliderAnimationRead(b,key,vb)) {
+            for (NSUInteger i=0;i<n;i++) if (fabs(va[i]-vb[i])>1e-4) return NO;
+            return YES;
+        }
+    }
+    return [a isEqual:b];
+}
+static inline CGFloat C18SliderSpringMinForVelocity(CGFloat m,CGFloat k,CGFloat c,
+                                                    CGFloat x0,CGFloat v0,CGFloat target) {
+    CGFloat minVal=fmin(target+x0,target);
+    if (fabs(x0)<1e-12 && fabs(v0)<1e-12) return minVal;
+    CGFloat wn=sqrt(k/m), zeta=c/(2.0*sqrt(m*k));
+    if (!isfinite(wn) || !isfinite(zeta) || wn<=0 || zeta<0) return -INFINITY;
+    if (zeta==0) return fmin(minVal,target-hypot(x0,v0/wn));
+    if (zeta<1.0-1e-6) {
+        CGFloat wd=wn*sqrt(1.0-zeta*zeta);
+        CGFloat B=(v0+zeta*wn*x0)/wd;
+        CGFloat denom=(wn*wn*x0+zeta*wn*v0)/wd;
+        CGFloat theta=atan2(v0,denom);
+        while (theta<=0) theta+=M_PI;
+        for (int i=0;i<2;i++) {
+            CGFloat t=(theta+i*M_PI)/wd;
+            CGFloat x=exp(-zeta*wn*t)*(x0*cos(wd*t)+B*sin(wd*t));
+            minVal=fmin(minVal,target+x);
+        }
+        return minVal;
+    }
+    if (fabs(zeta-1.0)<=1e-6) {
+        CGFloat C2=v0+wn*x0;
+        if (fabs(C2)>1e-12) {
+            CGFloat t=v0/(wn*C2);
+            if (isfinite(t) && t>0) minVal=fmin(minVal,target+(x0+C2*t)*exp(-wn*t));
+        }
+        return minVal;
+    }
+    CGFloat disc=sqrt(zeta*zeta-1.0);
+    CGFloat r1=wn*(-zeta+disc), r2=wn*(-zeta-disc);
+    CGFloat C1=(v0-r2*x0)/(r1-r2), C2=(r1*x0-v0)/(r1-r2);
+    if (fabs(C1*r1)>1e-18) {
+        CGFloat ratio=-(C2*r2)/(C1*r1);
+        if (isfinite(ratio) && ratio>0) {
+            CGFloat t=log(ratio)/(r1-r2);
+            if (isfinite(t) && t>0) minVal=fmin(minVal,target+C1*exp(r1*t)+C2*exp(r2*t));
+        }
+    }
+    return minVal;
+}
+static inline BOOL C18SliderSpringRadiusSafe(CASpringAnimation *s,CGFloat fromVal,CGFloat toVal,CGFloat inset) {
+    CGFloat m=s.mass,k=s.stiffness,c=s.damping,iv=s.initialVelocity;
+    if (!isfinite(m) || !isfinite(k) || !isfinite(c) || !isfinite(iv) ||
+        !isfinite(fromVal) || !isfinite(toVal) || m<=0 || k<=0 || c<0 ||
+        fromVal<inset || toVal<inset) return NO;
+    CGFloat x0=fromVal-toVal, v0=-iv*x0;
+    CGFloat minVal=C18SliderSpringMinForVelocity(m,k,c,x0,v0,toVal);
+    if (iv!=0) minVal=fmin(minVal,C18SliderSpringMinForVelocity(m,k,c,x0,-v0,toVal));
+    return isfinite(minVal) && minVal>=inset;
+}
 static inline BOOL C18SliderAnimationEndpoints(CABasicAnimation *a,CALayer *native,NSString *key,
                                         CGFloat from[4],CGFloat to[4]) {
     NSUInteger n=C18SliderAnimationDimensions(key); CGFloat by[4]={0};
@@ -101,11 +163,14 @@ static inline BOOL C18SliderAnimationEndpoints(CABasicAnimation *a,CALayer *nati
     if (a.byValue && !b) return NO;
     if (!f && t && b) { for(NSUInteger i=0;i<n;i++)from[i]=to[i]-by[i]; f=YES; }
     if (!f) {
-        if (a.additive) return NO; // no guessed additive identity/from semantics
-        f=C18SliderAnimationRead([(native.presentationLayer ?: native) valueForKeyPath:key],key,from);
+        if (a.additive) { memset(from,0,4*sizeof(CGFloat)); f=YES; }
+        else f=C18SliderAnimationRead([(native.presentationLayer ?: native) valueForKeyPath:key],key,from);
     }
     if (!t && f && b) { for(NSUInteger i=0;i<n;i++)to[i]=from[i]+by[i]; t=YES; }
-    if (!t && !a.additive) t=C18SliderAnimationRead([native valueForKeyPath:key],key,to);
+    if (!t) {
+        if (a.additive) { memset(to,0,4*sizeof(CGFloat)); t=YES; }
+        else t=C18SliderAnimationRead([native valueForKeyPath:key],key,to);
+    }
     return f && t;
 }
 static inline CAAnimation *C18SliderMapAnimationDepth(CAAnimation *a,C18SliderAnimationTarget target,
@@ -152,13 +217,15 @@ static inline CAAnimation *C18SliderMapAnimationDepth(CAAnimation *a,C18SliderAn
         [values addObjectsFromArray:frames.values];
     } else { *supported=NO;return nil; }
     NSMutableArray *mapped=[NSMutableArray array];
-    CGFloat radiusMin=CGFLOAT_MAX,radiusMax=-CGFLOAT_MAX;
-    for (id v in values) {
+    CGFloat radiusFrom=0, radiusTo=0;
+    for (NSUInteger idx=0; idx<values.count; idx++) {
+        id v=values[idx];
         CGFloat input[4]={0},output[4]={0};
         if (!C18SliderAnimationRead(v,key,input)) { *supported=NO;return nil; }
         if (target==C18SliderAnimationRadius) {
             CGFloat absolute=property.additive ? native.cornerRadius+input[0] : input[0];
-            radiusMin=MIN(radiusMin,absolute);radiusMax=MAX(radiusMax,absolute);
+            if (idx==0) radiusFrom=absolute;
+            radiusTo=absolute;
             if (absolute<radiusInset || !isfinite(absolute)) { *supported=NO;return nil; }
         }
         if (!property.additive) for(NSUInteger i=0;i<C18SliderAnimationDimensions(key);i++)input[i]-=base[i];
@@ -166,9 +233,12 @@ static inline CAAnimation *C18SliderMapAnimationDepth(CAAnimation *a,C18SliderAn
         for(NSUInteger i=0;i<count;i++)if(!isfinite(output[i])) { *supported=NO;return nil; }
         [mapped addObject:C18SliderAnimationValue(output,count,mappedKey)];
     }
-    if (target==C18SliderAnimationRadius && ([a isKindOfClass:CASpringAnimation.class] || property.cumulative)) {
-        // Do not extrapolate an undershooting radius through the renderer clamp.
-        if (radiusMin-radiusInset < radiusMax-radiusMin || property.cumulative) { *supported=NO;return nil; }
+    if (target==C18SliderAnimationRadius) {
+        if (property.cumulative) { *supported=NO;return nil; }
+        if ([a isKindOfClass:CASpringAnimation.class] &&
+            !C18SliderSpringRadiusSafe((CASpringAnimation *)a,radiusFrom,radiusTo,radiusInset)) {
+            *supported=NO;return nil;
+        }
     }
     CAPropertyAnimation *copy=[property copy];copy.delegate=nil;copy.keyPath=mappedKey;copy.additive=YES;
     if (basic) { CABasicAnimation *out=(CABasicAnimation *)copy;out.fromValue=mapped[0];out.toValue=mapped[1];out.byValue=nil; }
