@@ -1,6 +1,13 @@
-# CC18 八模块版 · 1.0.19 通用条形模块全圆角胶囊
+# CC18 八模块版 · 1.0.20 滑杆白色填充与展开全胶囊、最小横条连接/音乐全胶囊及原生全屏调暗
 
 独立仓库 `SorenNing/cc18Shortened-version`，以软件源 1.0 的 79 文件快照为基线，不含已撤回的圆角滑块测试版。原核心仍由 `Vendor/baseline-*.deb` 提供。
+
+## 1.0.20 滑杆白填充与展开全胶囊、连接/音乐最小横放全胶囊与原生全屏调暗
+
+- **亮度/音量滑杆紧凑态与展开态全胶囊 + 白色填充同步（`C18GlassPillRadius.inc` / `C18GlassSlider.inc` / `C18GlassHost.m`）**：解除展开态排除，覆盖 `CCUIBaseSliderView` 与 `MRUContinuousSliderView`（含展开态主滑杆及亮度展开副滑杆），同时对 `valueIndicatorClippingView` 及匹配子视图统一应用真圆形曲线（`kCACornerCurveCircular`）与 `短边 / 2` 圆角，解决底部白色填充扁平不贴合及展开态未变胶囊的问题；保留跨态展开/收起比例换算以兼容 1.0.18 原生 CA 弹簧时钟同步。
+- **连接模块与音乐播放器仅最小横放全胶囊**：仅针对单行最小横放状态（`spanRows == 1 && spanColumns >= 2`，非展开），同步 `C18ConnectivityView._backgroundMaterial` 与 `C18NowPlayingView._material` / `_glowClip` 为 `短边 / 2` + `kCACornerCurveCircular`；`2×2` / `4×2` 大块保持原样不动。
+- **全屏背景原生 CoreMaterial 材质调暗（`Resources/modulesBackground.materialrecipe`）**：不添加任何叠加底色或遮罩层，直接调整 CC18 原生 `modulesBackground.materialrecipe` 的 `materialFiltering`（`blurRadius: 34`、`brightness: -0.14`、`luminanceAmount: 0.45`、`luminanceValues: [0.24, -0.1, 0.55, 0.62]`、`saturation: 1.45`），降低穿透发白感并保持原生下拉手势权重插值。
+- 保持 30% 中性灰 / 10% 暖灰、光影公式及既有交互不变；本版未改动音量数值逻辑。
 
 ## 1.0.19 全部单行/单列条形模块统一全圆角胶囊（短边 / 2）
 

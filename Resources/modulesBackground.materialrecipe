@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>baseMaterial</key>
+	<dict>
+		<key>materialFiltering</key>
+		<dict>
+			<key>blurRadius</key>
+			<integer>34</integer>
+			<key>brightness</key>
+			<real>-0.14</real>
+			<key>luminanceAmount</key>
+			<real>0.45</real>
+			<key>luminanceValues</key>
+			<array>
+				<real>0.24</real>
+				<real>-0.1</real>
+				<real>0.55</real>
+				<real>0.62</real>
+			</array>
+			<key>saturation</key>
+			<real>1.45</real>
+			<key>zoom</key>
+			<real>0.04</real>
+		</dict>
+	</dict>
+	<key>materialSettingsVersion</key>
+	<integer>2</integer>
+	<key>styles</key>
+	<dict>
+		<key>fill</key>
+		<string>moduleFill</string>
+		<key>stroke</key>
+		<string>moduleStroke</string>
+	</dict>
+</dict>
+</plist>

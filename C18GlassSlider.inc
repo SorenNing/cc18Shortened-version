@@ -549,6 +549,7 @@ static void C18SliderSyncHook(UIView *slider) {
     if (!NSThread.isMainThread || !slider.window) return;
     UIView *root=C18GlassIvar(C18FiveLiveShell(),"_root");
     if (!root || ![slider isDescendantOfView:root]) return;
+    C18PillSyncSliderView(slider);
     C18SliderSelection *selection=objc_getAssociatedObject(slider,&c18SliderSelectionKey);
     if (!selection.binding || selection.binding.sliderOwner!=slider ||
         C18SliderBackgroundChanged(slider,selection.binding)) {

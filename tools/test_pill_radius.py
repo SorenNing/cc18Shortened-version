@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Verify universal strip-capsule corner radius math and source/ABI guards (not device)."""
+"""Verify universal strip-capsule, slider (compact+expanded+fill) and backdrop recipe guards (not device)."""
 from pathlib import Path
-import math
+import math, plistlib
 
 ROOT = Path(__file__).resolve().parents[1]
 inc = (ROOT / 'C18GlassPillRadius.inc').read_text()
 host = (ROOT / 'C18GlassHost.m').read_text()
+slider_inc = (ROOT / 'C18GlassSlider.inc').read_text()
 
-# Python mirror of C18PillIsStripRatio / C18PillRadiusForStrip
+# Python mirror of C18PillIsStripRatio / C18PillRadiusForStrip / C18PillRadiusForSlider
 def is_strip_ratio(radius, w, h):
     if not (math.isfinite(radius) and math.isfinite(w) and math.isfinite(h)) or radius <= 0:
         return False
@@ -27,7 +28,22 @@ def pill_radius(orig, w, h, confirmed):
         return orig
     return orig * (0.5 / 0.35) if confirmed else orig
 
-# Test across multiple iPhone cell sizes (64..80pt)
+def slider_pill_radius(radius, w, h):
+    if not math.isfinite(radius) or radius <= 0:
+        return radius
+    if math.isfinite(w) and math.isfinite(h) and w >= 2 and h >= 2:
+        short_s, long_s = min(w, h), max(w, h)
+        if long_s < short_s * 1.15:
+            return radius
+        half = short_s * 0.5
+        ratio = radius / short_s
+        if 0.46 < ratio <= 0.52:
+            return half
+        if 0.24 <= ratio <= 0.46:
+            return half
+        return radius * (0.5 / 0.35)
+    return radius * (0.5 / 0.35)
+
 cases = 0
 for cell in (64.0, 68.0, 72.0, 76.0, 80.0):
     gap = 14.0
@@ -43,24 +59,53 @@ for cell in (64.0, 68.0, 72.0, 76.0, 80.0):
         assert abs(got - cell * 0.5) < 1e-9; cases += 1
         got2 = pill_radius(r_strip, w, h, False)
         assert abs(got2 - cell * 0.5) < 1e-9; cases += 1
-        # Idempotent when already pill radius
         assert abs(pill_radius(got, w, h, False) - got) < 1e-9; cases += 1
-    # Zero-bounds pre-layout strip scales 0.35 -> 0.50 cleanly
     assert abs(pill_radius(r_strip, 0.0, 0.0, True) - cell * 0.5) < 1e-9; cases += 1
-    # >=2x2 blocks (2x2, 4x2, expanded) stay untouched
-    for w, h, r in ((two, two, r_2x2), (4*cell+3*gap, two, r_2x2), (150.0, 360.0, 52.5)):
+    # >=2x2 blocks (2x2 Connectivity, 4x2 NowPlaying) stay untouched
+    for w, h, r in ((two, two, r_2x2), (4*cell+3*gap, two, r_2x2)):
         assert abs(pill_radius(r, w, h, False) - r) < 1e-9; cases += 1
+    # Compact & expanded sliders + cross-state expand/collapse transitions
+    exp_w, exp_h = 140.0, 360.0
+    r_exp_native = exp_w * 0.35
+    r_exp_pill = exp_w * 0.50
+    # Compact steady + idempotent
+    assert abs(slider_pill_radius(r_strip, cell, two) - cell * 0.5) < 1e-9; cases += 1
+    assert abs(slider_pill_radius(cell * 0.5, cell, two) - cell * 0.5) < 1e-9; cases += 1
+    # Expanding while bounds still compact
+    assert abs(slider_pill_radius(r_exp_native, cell, two) - r_exp_pill) < 1e-9; cases += 1
+    # Expanded steady + idempotent
+    assert abs(slider_pill_radius(r_exp_native, exp_w, exp_h) - r_exp_pill) < 1e-9; cases += 1
+    assert abs(slider_pill_radius(r_exp_pill, exp_w, exp_h) - r_exp_pill) < 1e-9; cases += 1
+    # Collapsing while bounds still expanded
+    assert abs(slider_pill_radius(r_strip, exp_w, exp_h) - cell * 0.5) < 1e-9; cases += 1
+    # Auxiliary expanded slider (narrower)
+    assert abs(slider_pill_radius(90.0 * 0.35, 90.0, 240.0) - 45.0) < 1e-9; cases += 1
 
 # Source/ABI/once-install guards
 assert '#include "C18GlassPillRadius.inc"' in host
 assert 'C18GlassInstallPillRadius();' in host
+assert 'C18PillApplyConnectivityRadius(view);' in host
+assert 'C18PillApplyNowPlayingRadius(view);' in host
+assert 'C18PillApplyNowPlayingRadius(media);' in host
 assert 'C18PillPrepareTile(view);' in host
 assert 'C18PillApplyFocusRadius(view);' in host
-assert 'C18PillSyncCompactSliders(view);' in host
-assert 'static BOOL installed[4];' in inc
+assert 'C18PillSyncSliders(view);' in host
+assert 'C18PillSyncSliderView(slider);' in slider_inc
+assert 'static BOOL installed[5];' in inc
 for sel in ('_cornerRadius', 'compactRadius', '_updateBackgroundRadius', 'setContinuousSliderCornerRadius:'):
     assert f'"{sel}"' in inc
-assert inc.count('C18HookCanInstall(') >= 10
-assert 'if (c18PillSliderRadiusOriginal)' in inc
-assert 'C18PillViewIsExpanded' in inc
-print(f'PILL_STRIP_RADIUS_OK cases={cases} (math + source/ABI/once-install guards; not device)')
+assert 'MRUContinuousSliderView' in inc
+assert 'valueIndicatorClippingView' in inc
+assert 'kCACornerCurveCircular' in inc
+assert inc.count('C18HookCanInstall(') >= 12
+assert 'C18PillModuleIsHorizontalMinStrip' in inc
+
+# Native CoreMaterial fullscreen backdrop recipe check (no tinting overlay)
+recipe = plistlib.loads((ROOT / 'Resources/modulesBackground.materialrecipe').read_bytes())
+assert recipe['materialSettingsVersion'] == 2
+base = recipe['baseMaterial']
+assert 'tinting' not in base
+mf = base['materialFiltering']
+assert mf['blurRadius'] > 25 and mf['brightness'] < 0
+assert len(mf['luminanceValues']) == 4 and mf['luminanceValues'][3] < 0.76
+print(f'PILL_STRIP_RADIUS_OK cases={cases} (strip+slider+fill+recipe guards; not device)')

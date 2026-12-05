@@ -33,6 +33,8 @@ def verify():
             companion=data[folder+'C18ConnectivityFive.dylib'][1]
             for filename in ("GlassPlatter-LICENSE", "GlassPlatter-NOTICE"):
                 assert data[prefix+"usr/share/doc/"+PACKAGE_ID+"/"+filename][1]==(ROOT/filename).read_bytes()
+            backdrop_recipe=prefix+"Library/Application Support/ControlCenter18/Materials.bundle/modulesBackground.materialrecipe"
+            assert data[backdrop_recipe][1]==(ROOT/"Resources/modulesBackground.materialrecipe").read_bytes()
             # DataSwitch still uses UIKit alerts; check only deleted power classes.
             assert b'C18PowerRequest' not in companion and b'C18PowerPresenterHook' not in companion
             assert b'C18PowerSafe' not in companion and b'.C18SafeMode' not in companion

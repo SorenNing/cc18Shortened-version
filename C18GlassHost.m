@@ -134,6 +134,9 @@ static void C18SliderRefreshOwner(UIView *owner);
 static void C18SliderBeginShellTransition(id shell, id module);
 static BOOL C18SliderObservedAnchor(UIView *anchor);
 static BOOL C18MediaAlign(C18GlassBinding *binding);
+static void C18PillApplyConnectivityRadius(UIView *view);
+static void C18PillApplyNowPlayingRadius(UIView *view);
+static void C18PillSyncSliderView(UIView *slider);
 static void C18GlassRestoreMask(C18GlassBinding *b) {
     if (b.ownsMask && b.blank && b.anchor.layer.mask==b.blank)
         b.anchor.layer.mask=b.originalMask;
@@ -467,6 +470,7 @@ static void C18GlassWalk(UIView *view, UIView *scope, BOOL slider,
     }
     if (C18GlassIs(view,"C18ButtonModuleView")) C18GlassVisitBrightnessOptions(view,scope,seen);
     // Visit connectivity surfaces without skipping the outer platter or CC+ children.
+    if (C18GlassIs(view,"C18ConnectivityView")) C18PillApplyConnectivityRadius(view);
     C18GlassVisitConnectivity(view,scope,seen);
     BOOL currentSlider=C18GlassSliderView(view);
     slider = slider || currentSlider || C18GlassIs(view,"C18BrightnessView") || C18GlassIs(view,"C18VolumeView");
@@ -543,6 +547,7 @@ static void C18GlassVisitEditAccessories(UIView *module,UIView *root,NSMutableSe
 // The Now Playing artwork, ambient glow and routing layers are not plates.
 // Use the same _material in compact and expanded states, even after reparenting.
 static void C18GlassBindMedia(UIView *media, NSMutableSet<UIView *> *seen) {
+    C18PillApplyNowPlayingRadius(media);
     C18GlassUpdateArtwork(media);
     UIView *surface=C18GlassIvar(media,"_material");
     if (C18GlassDedicatedMaterial(surface) && [surface isDescendantOfView:media])
@@ -690,11 +695,18 @@ static void c18Layout0(UIView *view,SEL cmd) {
     [CATransaction commit];
     C18GlassQueueRefresh();
 }
-C18_GLASS_LAYOUT(1) C18_GLASS_LAYOUT(3)
+static IMP c18Original1;
+static void c18Layout1(id view, SEL cmd) {
+    if (c18Original1) ((void(*)(id,SEL))c18Original1)(view,cmd);
+    C18PillApplyConnectivityRadius(view);
+    C18GlassQueueRefresh();
+}
+C18_GLASS_LAYOUT(3)
 static IMP c18Original2;
 static void c18Layout2(id view,SEL cmd) {
     if (c18Original2) ((void(*)(id,SEL))c18Original2)(view,cmd);
     if (!NSThread.isMainThread) return;
+    C18PillApplyNowPlayingRadius(view);
     UIView *root=C18GlassIvar(C18FiveLiveShell(),"_root");
     if (!root || ![view isDescendantOfView:root]) return;
     [CATransaction begin]; [CATransaction setDisableActions:YES];
@@ -724,7 +736,7 @@ C18_GLASS_LAYOUT(8) C18_GLASS_LAYOUT(9) C18_GLASS_LAYOUT(10)
     static IMP c18Original##N; \
     static void c18Layout##N(id view,SEL cmd) { \
         if (c18Original##N) ((void(*)(id,SEL))c18Original##N)(view,cmd); \
-        C18PillSyncCompactSliders(view); \
+        C18PillSyncSliders(view); \
         C18SliderRefreshOwner(view); \
     }
 C18_SLIDER_LAYOUT(11) C18_SLIDER_LAYOUT(12)
