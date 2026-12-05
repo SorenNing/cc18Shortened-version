@@ -9,7 +9,7 @@ def main():
  assert 'sileo_added=install_sileo_icon(data,prefix)' in source
  assert 'new_control=replace_icon_field(new_control,prefix)' in source
  assert 'verify_sileo_icon(data,prefix,new_control)' in source
- assert 'sileo_added | docs)), "Overlay escaped reviewed scope"' in source
+ assert 'sileo_added | docs | recipes_modified)), "Overlay escaped reviewed scope"' in source
  assert 'for filename in ("GlassPlatter-LICENSE", "GlassPlatter-NOTICE"):' in source
  icons=assets();assert set(icons)=={512,256,128}
  # Verify PNG dimensions and transparent corners without a Pillow CI dependency.

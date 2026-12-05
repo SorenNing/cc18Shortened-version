@@ -78,6 +78,7 @@ static BOOL C18GlassSliderMaterial(UIView *v){return v.material;}
 static BOOL C18GlassDedicatedMaterial(UIView *v){return v.dedicated;}
 static void C18SliderSyncGeometry(UIView *v){assert(v);syncCalls++;}
 static void C18GlassApplyVisibility(C18GlassBinding *b){assert(b);visibilityCalls++;}
+static void C18PillSyncSliderView(UIView *v){(void)v;}
 '''
 body=r'''
 static unsigned checks;
