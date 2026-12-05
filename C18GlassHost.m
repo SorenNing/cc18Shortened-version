@@ -578,6 +578,7 @@ static BOOL C18GlassVisitUptime(UIView *wrapper, UIView *content, NSMutableSet<U
 
 #include "C18GlassPanels.inc"
 #include "C18GlassEditHandle.inc"
+#include "C18GlassPillRadius.inc"
 
 static BOOL refreshing;
 static BOOL finishingCollapse;
@@ -700,17 +701,30 @@ static void c18Layout2(id view,SEL cmd) {
     C18GlassBindMedia(view,[NSMutableSet set]);
     [CATransaction commit];
 }
-C18_GLASS_LAYOUT(4) C18_GLASS_LAYOUT(5)
+static IMP c18Original4;
+static void c18Layout4(id view, SEL cmd) {
+    if (c18Original4) ((void(*)(id,SEL))c18Original4)(view,cmd);
+    C18PillApplyFocusRadius(view);
+    C18GlassQueueRefresh();
+}
+C18_GLASS_LAYOUT(5)
 static IMP c18Original6;
 static void c18Layout6(id view,SEL cmd) {
     if (c18Original6) ((void(*)(id,SEL))c18Original6)(view,cmd);
     C18GlassRefreshRound(view);
 }
-C18_GLASS_LAYOUT(7) C18_GLASS_LAYOUT(8) C18_GLASS_LAYOUT(9) C18_GLASS_LAYOUT(10)
+static IMP c18Original7;
+static void c18Layout7(id view, SEL cmd) {
+    C18PillPrepareTile(view);
+    if (c18Original7) ((void(*)(id,SEL))c18Original7)(view,cmd);
+    C18GlassQueueRefresh();
+}
+C18_GLASS_LAYOUT(8) C18_GLASS_LAYOUT(9) C18_GLASS_LAYOUT(10)
 #define C18_SLIDER_LAYOUT(N) \
     static IMP c18Original##N; \
     static void c18Layout##N(id view,SEL cmd) { \
         if (c18Original##N) ((void(*)(id,SEL))c18Original##N)(view,cmd); \
+        C18PillSyncCompactSliders(view); \
         C18SliderRefreshOwner(view); \
     }
 C18_SLIDER_LAYOUT(11) C18_SLIDER_LAYOUT(12)
@@ -861,6 +875,7 @@ void C18GlassInstall(void) {
     C18GlassInstallPanels();
     C18GlassInstallConnectivity();
     C18GlassInstallSliders();
+    C18GlassInstallPillRadius();
     C18GlassInstallEditBorders();
     C18GlassInstallArtwork();
     SEL selector=@selector(layoutSubviews);
