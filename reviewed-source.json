@@ -1,5 +1,5 @@
 {
-  "version": "1.0.21",
+  "version": "1.0.22",
   "repository": "SorenNing/cc18Shortened-version",
   "based_on_own_commit": "2c896dc41c4bce5d60d9fe9114a7419788769bff",
   "original_repository_unchanged_commit": "7f06b36409d4145457947f25f1d4f473a636bb2e",
@@ -9,7 +9,7 @@
   "baseline_arm64_sha256": "7968755fa82cc144c15c7b26253a44080439f24c37b9ae2eee1767b0443f6504",
   "baseline_arm64e_sha256": "200611c76e39a25f8a5c925e9f7161f1af02c507411966b1563d8aa4e8861b7f",
   "sha256": {
-    ".github/workflows/build.yml": "e8984b96baaf08af522db15cfc6c10832d058519b3cd40d021e7402e5b59797b",
+    ".github/workflows/build.yml": "d632024e22fe6019517b22c0fe68ddea74a2a1b4e509d791963dedd2ee7af3ae",
     ".gitignore": "3945b10ab016b1c9c53a18f492b7876cab70eb197360381ba3043068fa86c614",
     "C18CarrierNames.m": "867fe5a86677090ec6819628e64cf3edfa44a8884a11e3b8e1bb5be7087945f3",
     "C18CellularRate.m": "6fd570469a3d97c0d007281f674d167b09abf645cfc17c858ad4aeb02c1d4f20",
@@ -65,7 +65,7 @@
     "GlassPlatter-LICENSE": "8fc0715d615ed988ca4bf59edf6d539c0707297f82591dc2fae0171f625065ee",
     "GlassPlatter-NOTICE": "1e6cf37ca9a42725299753571fc6cf0de79afe11e4a1c30c613994243c59a39a",
     "POWER-FIX.md": "c9b2f82af2a9b09c71916bf31ea4c1394b60b2aad18562ae819ea15cb0d4f514",
-    "README.md": "496c7c8ffa23b7a6cbf38643be3308888b6ec8b8aca0aff4ab3fadb81d2c86b8",
+    "README.md": "5a0238e48edda856ceda56e987a804185f25aacc313b38f46cc936af096abc1d",
     "Resources/C18DataSwitchGlyph.b64": "c112c7fe9306f3dac626ba22663ec6530ffbd958bbf90de4c7602ce38271c078",
     "Resources/C18DataSwitchGlyph.png": "34c2b0e4a79fa6a1b1b53f0c7e534519c4ad80bbd4c689ac58e88423fbaa6440",
     "Resources/C18PowerHelper.entitlements": "7b2cac0d475041f61be9859c8fbbf7163f5365d92df3f6f7ddba557ed41e266e",
@@ -83,7 +83,7 @@
     "Resources/SileoIcon/PackageIcon-256.png": "16d93d18920f7b7b47fa9c1cb2971d077c2f7fe4a3b9166ebfac8ead1ad82ea1",
     "Resources/SileoIcon/PackageIcon-512.png": "3239e6a61cede3b52fde41eb9a8140df1013617a2623e2456f852294beecb533",
     "Resources/SileoIcon/manifest.json": "f8abc4439045897df7480a1a33d08e0eb593d71fbdb0e19e9da4a9ac0b67b549",
-    "Resources/modulesBackground.materialrecipe": "50747fc9d29ad3a5bbda200a6732d71344a06109aaf95b4bf3aeac4585ba2d5b",
+    "Resources/modulesBackground.materialrecipe": "b88eeb9770168dbb80b30ac1da4863aadb5ef58647ac3ccc0df8c21db6a793d9",
     "Settings/C18EnableControl.h": "270c49c50b41f8a7ca7023d1a5db610e85b590058efeb5b1c3dfc64a5e0903ce",
     "Settings/C18EnableControl.m": "a3e4217a093878690160619d48f4ecee85f53a6a5ca68fe322762b049c43e27e",
     "Settings/C18FourSettings.plist": "d2cdbe5bb992358f38ee58a518e855c8a8fc29efe71ea94ada7d8fe042023dfc",
@@ -95,9 +95,9 @@
     "tools/check_source.py": "bd439ee302214d0c46da93ae0acc774f76a509d8ab1bc2b553cc41deed0dfd0d",
     "tools/fixtures/controlcenter-settings-17.2.1-abi.json": "0c8e8e1e839f52a103eacc3c0fe0b4bb2c1fc7df70dc0a615832399c89b50b0e",
     "tools/macho_layout.py": "a0cb96f31b5b4d191b1854183bb96d05f438e206105cd4efe47131b2fe75b0e4",
-    "tools/package.py": "4d8dd7f8c499c8592138258e481317cf726062e944cab24e0ec3360b9ccbe4d2",
+    "tools/package.py": "8033ab34c3bdc713f9c7d773a6d3b8bb4148e7bc78d30b3b1522d076e1092938",
     "tools/prepare_core.py": "b872886aabc5566cc335fc8a206e7d36c45451c72bb9e46c51f0185475dd9bbe",
-    "tools/retained_modules.py": "61e97b32d23652e8702ad1756a8a280017c3ca38e09261e8fde725d4764299de",
+    "tools/retained_modules.py": "17e6e33bb0c2b3f32ec2ee4112e59682daf5d2c7580122f571d223cf28f988e4",
     "tools/sileo_icon.py": "3cb1e221c33c565c588e9afb85c476614a03bfac4b6c6b1864f4b6e2feae5bfa",
     "tools/test_edit_accessories.py": "0f185131cb8be4a811de092645f3abb375145fde5056b4f18e981350c3762c1e",
     "tools/test_edit_handle_position.py": "504b21a1b626c93f8d646f0b4e06cf3ef0ca35291461a8a7d7bb411c1c84e559",
@@ -109,7 +109,7 @@
     "tools/test_module_migration.py": "cd1d4266180638a1d0164c2d1155f1a15fe8829728fc539285de81eeef478d21",
     "tools/test_native_access.py": "4e1736f74d120bf37364bf646e44a60c56c67482e65b39dfca48e652b7eec17c",
     "tools/test_native_install.py": "929dce84afcf814eb16994c6d0ef54a576df0fabffdb3b7962133edc6e8bd424",
-    "tools/test_pill_radius.py": "f30cb871cf053f5e55a4e401ccc74da852f371b1af14b92b88635d10439cd753",
+    "tools/test_pill_radius.py": "bf5d551f58db83779a412979323085e66efb1de617827a26bad5845bdd458b79",
     "tools/test_power_paths.py": "65c10ff7ae5ef6fb4214ae8bfc93a004443d6ccd96ea8ffcc35548d05f0cb67d",
     "tools/test_power_root.py": "c5c25c609ac81503066138237ca5f1b4c3d51dd5f565f7da6ac484be8fab2233",
     "tools/test_settings.py": "214b576d746828cea14979d5053c75b9cdb51d13361cc70171da793355a865fc",
@@ -121,8 +121,8 @@
     "tools/test_slider_ownership.py": "81f11faa2ca9487e5ee9b754d0a3f3d48c84493b0e9530e8785d157eccfb9337",
     "tools/test_slider_transition.py": "7e849861e749fd3fed3e828e61bcee815a295a2ea5fd7b926e7ef19f84873503",
     "tools/test_transition_raster.py": "42496efbd51c5761548125e857612e9d6a92d16717728719169727b1ae198b60",
-    "tools/verify_delivery.py": "3f2f45478221054d3f112d2be3af444056de5ba83e45a4b1975c6ae1411a0414"
+    "tools/verify_delivery.py": "3412b153544c9c9c5a3843c5044c947fd96b2686d6e5f40f5b5aaae84a2b74e5"
   },
-  "source_change": "Release 1.0.21: clip dynamic-height slider white fill strictly via full-slider outer capsule CAShapeLayer mask (zero cornerRadius on valueIndicatorClippingView itself so top water-level stays flat and low values stay inside bottom arc); update native modulesBackground.materialrecipe (blurRadius=15, brightness=-0.20, luminanceAmount=0.55, luminanceValues=[0.05,-0.05,0.16,0.20], saturation=1.0, no tinting).",
+  "source_change": "Release 1.0.22: switch native modulesBackground.materialrecipe to iOS 17 supported CoreMaterial colorMatrix multiplicative darkening (m11=m22=m33=0.38, m44=1.0) with blurRadius=12.0, serialized as binary plist (bplist00), no tinting overlay.",
   "glass_base_source_tree": "2e098430ae41bcdb074697afef8ca137b5e449b7"
 }

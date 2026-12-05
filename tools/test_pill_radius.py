@@ -104,15 +104,22 @@ assert 'fill.layer.cornerRadius = fillR' not in inc
 assert inc.count('C18HookCanInstall(') >= 12
 assert 'C18PillModuleIsHorizontalMinStrip' in inc
 
-# Native CoreMaterial fullscreen backdrop recipe check (no tinting overlay)
+# Native CoreMaterial fullscreen backdrop recipe check (no tinting overlay, iOS 17 colorMatrix)
 recipe = plistlib.loads((ROOT / 'Resources/modulesBackground.materialrecipe').read_bytes())
 assert recipe['materialSettingsVersion'] == 2
 base = recipe['baseMaterial']
 assert 'tinting' not in base
 mf = base['materialFiltering']
-assert mf['blurRadius'] == 15
-assert abs(mf['brightness'] - (-0.2)) < 1e-9
-assert abs(mf['saturation'] - 1.0) < 1e-9
-assert len(mf['luminanceValues']) == 4 and abs(mf['luminanceValues'][3] - 0.2) < 1e-9
-assert mf['luminanceValues'][0] < mf['luminanceValues'][3]
-print(f'PILL_STRIP_RADIUS_OK cases={cases} (strip+slider+fill-mask+recipe guards; not device)')
+assert abs(mf['blurRadius'] - 12.0) < 1e-9
+assert 'brightness' not in mf and 'luminanceValues' not in mf
+cm = mf['colorMatrix']
+for k in ('m11', 'm22', 'm33'):
+    assert abs(cm[k] - 0.38) < 1e-9
+assert abs(cm['m44'] - 1.0) < 1e-9
+for r in range(1, 5):
+    for c in range(1, 6):
+        k = f'm{r}{c}'
+        assert k in cm
+        if k not in ('m11', 'm22', 'm33', 'm44'):
+            assert abs(cm[k]) < 1e-9
+print(f'PILL_STRIP_RADIUS_OK cases={cases} (strip+slider+fill-mask+colorMatrix-recipe guards; not device)')

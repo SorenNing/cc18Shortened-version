@@ -1,6 +1,14 @@
-# CC18 八模块版 · 1.0.21 滑杆白色填充外框胶囊蒙版与全屏背景暗化调参
+# CC18 八模块版 · 1.0.22 原生 colorMatrix 低糊暗灰全屏背景
 
 独立仓库 `SorenNing/cc18Shortened-version`，以软件源 1.0 的 79 文件快照为基线，不含已撤回的圆角滑块测试版。原核心仍由 `Vendor/baseline-*.deb` 提供。
+
+## 1.0.22 全屏背景改用 iOS 17 原生 colorMatrix 乘性压暗 + 低模糊
+
+- **全屏背景原生 CoreMaterial 配方重构（`Resources/modulesBackground.materialrecipe`、`tools/package.py`）**：
+  - 移除 iOS 17 `CoreMaterial` 不生效的 `brightness` 与易失效/泛白的 `luminanceValues`，改用原版 `modules.materialrecipe` 同源的 iOS 17 原生 `colorMatrix` 乘性压暗（`m11 = m22 = m33 = 0.38`、`m44 = 1.0`、其余 `0`），将纯白背景自然压至约 `RGB 97`（38% 亮度）且彩色内容清澈不发灰；
+  - 将 `blurRadius` 降至 `12.0`（保留 `zoom: 0.04`），隐约透出背后画面轮廓；无任何 `tinting` 叠加层或外挂遮罩；
+  - 打包阶段序列化为与原版一致的 `bplist00` 二进制 plist 并在 `verify_delivery.py` 校验。
+- 保留 1.0.21 滑杆白色填充外框胶囊蒙版、连接/音乐最小横放全胶囊、30% 中性灰 / 10% 暖灰、光影公式与 1.0.18 原生 CA 弹簧同步。
 
 ## 1.0.21 滑杆白填充满尺寸外框胶囊蒙版与全屏原生背景调参
 

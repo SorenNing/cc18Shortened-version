@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE_VERSION = "1.0"
-VERSION = "1.0.21"
+VERSION = "1.0.22"
 CONTROL_VERSION_FIELD = re.compile(br"(?m)^Version:([^\r\n]*)")
 PACKAGE_ID = "com.ning.controlcenter18"
 LEGACY_PACKAGE_ID = "com.evgeniy558.controlcenter18"
@@ -228,10 +228,10 @@ def main():
             data[name]=(info,content)
             docs.add(name)
         backdrop_recipe = prefix + 'Library/Application Support/ControlCenter18/Materials.bundle/modulesBackground.materialrecipe'
-        backdrop_bytes = (ROOT / 'Resources/modulesBackground.materialrecipe').read_bytes()
-        backdrop_plist = plistlib.loads(backdrop_bytes)
+        backdrop_plist = plistlib.loads((ROOT / 'Resources/modulesBackground.materialrecipe').read_bytes())
         assert 'tinting' not in backdrop_plist.get('baseMaterial', {}), 'No tinting overlay in fullscreen recipe'
         assert backdrop_recipe in data, 'Missing baseline modulesBackground.materialrecipe'
+        backdrop_bytes = plistlib.dumps(backdrop_plist, fmt=plistlib.FMT_BINARY)
         replace_content(data, backdrop_recipe, backdrop_bytes)
         recipes_modified = {backdrop_recipe}
         assert data.keys() == (original.keys() - slim_removed) | helper_added | {target} | settings_added | sileo_added | docs

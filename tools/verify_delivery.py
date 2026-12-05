@@ -34,7 +34,9 @@ def verify():
             for filename in ("GlassPlatter-LICENSE", "GlassPlatter-NOTICE"):
                 assert data[prefix+"usr/share/doc/"+PACKAGE_ID+"/"+filename][1]==(ROOT/filename).read_bytes()
             backdrop_recipe=prefix+"Library/Application Support/ControlCenter18/Materials.bundle/modulesBackground.materialrecipe"
-            assert data[backdrop_recipe][1]==(ROOT/"Resources/modulesBackground.materialrecipe").read_bytes()
+            raw_recipe=data[backdrop_recipe][1]
+            assert raw_recipe.startswith(b'bplist00'), 'Expected binary plist for CoreMaterial recipe'
+            assert plistlib.loads(raw_recipe)==plistlib.loads((ROOT/"Resources/modulesBackground.materialrecipe").read_bytes())
             # DataSwitch still uses UIKit alerts; check only deleted power classes.
             assert b'C18PowerRequest' not in companion and b'C18PowerPresenterHook' not in companion
             assert b'C18PowerSafe' not in companion and b'.C18SafeMode' not in companion
