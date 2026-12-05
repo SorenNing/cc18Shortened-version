@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE_VERSION = "1.0"
-VERSION = "1.0.22"
+VERSION = "1.0.23"
 CONTROL_VERSION_FIELD = re.compile(br"(?m)^Version:([^\r\n]*)")
 PACKAGE_ID = "com.ning.controlcenter18"
 LEGACY_PACKAGE_ID = "com.evgeniy558.controlcenter18"
@@ -227,17 +227,21 @@ def main():
             info.uname,info.gname="root","wheel"
             data[name]=(info,content)
             docs.add(name)
-        backdrop_recipe = prefix + 'Library/Application Support/ControlCenter18/Materials.bundle/modulesBackground.materialrecipe'
-        backdrop_plist = plistlib.loads((ROOT / 'Resources/modulesBackground.materialrecipe').read_bytes())
+        backdrop_recipe = prefix + 'Library/Application Support/ControlCenter18/Materials.bundle/c18DarkBackdrop.materialrecipe'
+        assert backdrop_recipe not in data, 'Unexpected preexisting c18DarkBackdrop.materialrecipe'
+        backdrop_plist = plistlib.loads((ROOT / 'Resources/c18DarkBackdrop.materialrecipe').read_bytes())
         assert 'tinting' not in backdrop_plist.get('baseMaterial', {}), 'No tinting overlay in fullscreen recipe'
-        assert backdrop_recipe in data, 'Missing baseline modulesBackground.materialrecipe'
         backdrop_bytes = plistlib.dumps(backdrop_plist, fmt=plistlib.FMT_BINARY)
-        replace_content(data, backdrop_recipe, backdrop_bytes)
-        recipes_modified = {backdrop_recipe}
-        assert data.keys() == (original.keys() - slim_removed) | helper_added | {target} | settings_added | sileo_added | docs
+        backdrop_info = tarfile.TarInfo(backdrop_recipe)
+        backdrop_info.mode, backdrop_info.size = 0o644, len(backdrop_bytes)
+        backdrop_info.uid = backdrop_info.gid = 0
+        backdrop_info.uname, backdrop_info.gname = 'root', 'wheel'
+        data[backdrop_recipe] = (backdrop_info, backdrop_bytes)
+        recipes_added = {backdrop_recipe}
+        assert data.keys() == (original.keys() - slim_removed) | helper_added | {target} | settings_added | sileo_added | docs | recipes_added
         from retained_modules import verify_retained_entries
         verify_retained_entries(data, prefix)
-        assert all(data[name] == original[name] for name in data if name not in ({target} | cores | settings_added | helper_added | sileo_added | docs | recipes_modified)), "Overlay escaped reviewed scope"
+        assert all(data[name] == original[name] for name in data if name not in ({target} | cores | settings_added | helper_added | sileo_added | docs | recipes_added)), "Overlay escaped reviewed scope"
         from test_settings import verify_settings_entries
         verify_settings_entries(data, prefix, require_adapter=True)
         helper_info, helper_bytes = data[helper]

@@ -585,6 +585,7 @@ static BOOL C18GlassVisitUptime(UIView *wrapper, UIView *content, NSMutableSet<U
 #include "C18GlassPanels.inc"
 #include "C18GlassEditHandle.inc"
 #include "C18GlassPillRadius.inc"
+#include "C18GlassBackdrop.inc"
 
 static BOOL refreshing;
 static BOOL finishingCollapse;
@@ -596,6 +597,7 @@ void C18GlassRefreshModules(id shell) {
     refreshing=YES;
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     @try {
+        C18GlassEnsureShellBackdrop(shell);
         NSMutableSet<UIView *> *seen=[NSMutableSet set];
         NSMutableArray *modules=[list mutableCopy];
         id expanded=C18GlassIvar(shell,"_expandedModule");
@@ -889,6 +891,7 @@ void C18GlassInstall(void) {
     C18GlassInstallConnectivity();
     C18GlassInstallSliders();
     C18GlassInstallPillRadius();
+    C18GlassInstallBackdropRecipe();
     C18GlassInstallEditBorders();
     C18GlassInstallArtwork();
     SEL selector=@selector(layoutSubviews);

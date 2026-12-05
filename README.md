@@ -1,6 +1,15 @@
-# CC18 八模块版 · 1.0.22 原生 colorMatrix 低糊暗灰全屏背景
+# CC18 八模块版 · 1.0.23 独立不重名原生暗化全屏背景（绕开系统同名缓存）
 
 独立仓库 `SorenNing/cc18Shortened-version`，以软件源 1.0 的 79 文件快照为基线，不含已撤回的圆角滑块测试版。原核心仍由 `Vendor/baseline-*.deb` 提供。
+
+## 1.0.23 绕开系统 `modulesBackground` 同名缓存，独立加载 `c18DarkBackdrop` 原生全屏背景
+
+- **根因实证**：系统 `/System/Library/PrivateFrameworks/CoreMaterial.framework/modulesBackground.materialrecipe` 与 CC18 同名，iOS `CoreMaterial` 全局缓存优先命中系统自带配方，导致直接覆写 `Materials.bundle/modulesBackground.materialrecipe` 不生效。
+- **彻底修复（`Resources/c18DarkBackdrop.materialrecipe`、`C18GlassBackdrop.inc`、`C18GlassHost.m`、`tools/package.py`）**：
+  - 在 `Materials.bundle/` 新增全系统唯一不重名的 `c18DarkBackdrop.materialrecipe`（`bplist00` 二进制格式：`blurRadius: 12.0` + 原生 `colorMatrix` 乘性压暗 `0.38×`，零 `tinting` 叠加层），不再改动原版 `modulesBackground.materialrecipe`；
+  - Hook `MTMaterialView +materialViewWithRecipeNamed:inBundle:options:initialWeighting:scaleAdjustment:`（按 ABI 精确核验 `@@:@@Qd@?` 且一次性安装），将 CC18 `Materials.bundle` 的 `"modulesBackground"` 直接重定向为 `"c18DarkBackdrop"`；
+  - 在 `C18GlassRefreshModules` 增加存量兜底：若 `C18Shell._background` 提前以旧配方创建，使用 ARC 安全的 `object_setIvarWithStrongDefault` 原位切换为 `C18Material(@"c18DarkBackdrop", weighting)` 并完整镜像 `groupNameBase` / `zoomEnabled` / `weighting`。
+- 保留 1.0.21 滑杆白色填充蒙版、连接/音乐最小横放全胶囊、30% 中性灰 / 10% 暖灰、光影公式及 1.0.18 原生 CA 弹簧同步。
 
 ## 1.0.22 全屏背景改用 iOS 17 原生 colorMatrix 乘性压暗 + 低模糊
 
