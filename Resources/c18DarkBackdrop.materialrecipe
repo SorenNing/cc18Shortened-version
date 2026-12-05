@@ -11,7 +11,7 @@
 			<key>colorMatrix</key>
 			<dict>
 				<key>m11</key>
-				<real>0.3</real>
+				<real>0.22</real>
 				<key>m12</key>
 				<real>0.0</real>
 				<key>m13</key>
@@ -19,27 +19,27 @@
 				<key>m14</key>
 				<real>0.0</real>
 				<key>m15</key>
-				<real>0.0</real>
+				<real>0.16</real>
 				<key>m21</key>
 				<real>0.0</real>
 				<key>m22</key>
-				<real>0.3</real>
+				<real>0.22</real>
 				<key>m23</key>
 				<real>0.0</real>
 				<key>m24</key>
 				<real>0.0</real>
 				<key>m25</key>
-				<real>0.0</real>
+				<real>0.16</real>
 				<key>m31</key>
 				<real>0.0</real>
 				<key>m32</key>
 				<real>0.0</real>
 				<key>m33</key>
-				<real>0.3</real>
+				<real>0.22</real>
 				<key>m34</key>
 				<real>0.0</real>
 				<key>m35</key>
-				<real>0.0</real>
+				<real>0.16</real>
 				<key>m41</key>
 				<real>0.0</real>
 				<key>m42</key>

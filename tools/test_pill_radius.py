@@ -113,7 +113,7 @@ assert 'c18LightBackdrop' in backdrop_inc and 'c18DarkBackdrop' in backdrop_inc
 assert 'UIUserInterfaceStyleDark' in backdrop_inc
 assert 'materialViewWithRecipeNamed:inBundle:options:initialWeighting:scaleAdjustment:' in backdrop_inc
 assert 'object_setIvarWithStrongDefault' in backdrop_inc
-for fname, expected_scale in (('c18LightBackdrop.materialrecipe', 0.38), ('c18DarkBackdrop.materialrecipe', 0.30)):
+for fname, expected_scale, expected_bias in (('c18LightBackdrop.materialrecipe', 0.38, 0.0), ('c18DarkBackdrop.materialrecipe', 0.22, 0.16)):
     recipe = plistlib.loads((ROOT / 'Resources' / fname).read_bytes())
     assert recipe['materialSettingsVersion'] == 2
     base = recipe['baseMaterial']
@@ -124,11 +124,13 @@ for fname, expected_scale in (('c18LightBackdrop.materialrecipe', 0.38), ('c18Da
     cm = mf['colorMatrix']
     for k in ('m11', 'm22', 'm33'):
         assert abs(cm[k] - expected_scale) < 1e-9
+    for k in ('m15', 'm25', 'm35'):
+        assert abs(cm[k] - expected_bias) < 1e-9
     assert abs(cm['m44'] - 1.0) < 1e-9
     for r in range(1, 5):
         for c in range(1, 6):
             k = f'm{r}{c}'
             assert k in cm
-            if k not in ('m11', 'm22', 'm33', 'm44'):
+            if k not in ('m11', 'm22', 'm33', 'm15', 'm25', 'm35', 'm44'):
                 assert abs(cm[k]) < 1e-9
 print(f'PILL_STRIP_RADIUS_OK cases={cases} (strip+slider+fill-mask+dual-backdrop guards; not device)')

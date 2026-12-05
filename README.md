@@ -1,6 +1,13 @@
-# CC18 八模块版 · 1.0.25 浅/深独立全屏背景与边缘光影阴影加宽约 30%
+# CC18 八模块版 · 1.0.26 深色模式原生 colorMatrix 暗部托底防死黑
 
 独立仓库 `SorenNing/cc18Shortened-version`，以软件源 1.0 的 79 文件快照为基线，不含已撤回的圆角滑块测试版。原核心仍由 `Vendor/baseline-*.deb` 提供。
+
+## 1.0.26 深色模式原生 `colorMatrix` 暗部托底（仅调深色背景，浅色与光影不变）
+
+- **问题**：深色模式下底层 App 为纯黑或极暗界面时，纯乘法 `0.30×` 会将背景压到 `RGB 0~2` 死黑，吞没外投影与右侧图标。
+- **修复（`Resources/c18DarkBackdrop.materialrecipe`）**：
+  - 仅将 `c18DarkBackdrop.materialrecipe` 的原生 `colorMatrix` 调整为线性托底 `m11 = m22 = m33 = 0.22`、`m15 = m25 = m35 = 0.16`（`blurRadius: 12.0`、`zoom: 0.04`，零叠加底色）；纯黑背景自动托底至约 `RGB 41` 深炭灰，纯白页面封顶约 `RGB 95` 不发白；
+  - 浅色模式 `c18LightBackdrop.materialrecipe`（`0.38×`）与 1.0.25 边缘发光、暗边、阴影及全部其他模块代码逐字节保持不变。
 
 ## 1.0.25 浅/深色独立原生全屏背景 + 边缘发光/暗边/阴影加宽约 30%
 
