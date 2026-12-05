@@ -53,7 +53,7 @@ static BOOL C18RenderEdges(C18GlassRequest *request, C18GlassRaster *raster) {
             double level = 0;
             if (inside > 0) {
                 const double depth = fmax(-d, 0);
-                level = C18GlowProfile(depth / 1.05, s.dark) * (1.30 * 1.40) * pow(ny2, 0.8) * inside;
+                level = C18GlowProfile(depth / 1.05, s.dark) * (1.30 * 1.40 * 1.50) * pow(ny2, 0.8) * inside;
                 if (ny < 0) {
                     const double t = (depth - 33) / 18;
                     a += 0.016 * exp(-t * t) * ny2 * inside;
@@ -62,7 +62,7 @@ static BOOL C18RenderEdges(C18GlassRequest *request, C18GlassRaster *raster) {
                 a += 0.021 * exp(-t * t) * nx2 * inside;
             }
             const size_t i = (y * s.edgeWidth + x) * 4;
-            shade[i + 3] = (uint8_t)(C18GlassClamp(a, 0, 1) * 255);
+            shade[i + 3] = (uint8_t)(C18GlassClamp(a * 1.50, 0, 1) * 255);
             const uint8_t b = (uint8_t)C18GlassClamp(level, 0, 255);
             glow[i] = glow[i + 1] = glow[i + 2] = glow[i + 3] = b;
         }
@@ -123,7 +123,7 @@ static BOOL C18RenderShadow(C18GlassRequest *request, C18GlassRaster *raster) {
                     coverage += horizontal[(size_t)row * width + x] * weights[k + reach];
             }
             bytes[(y * width + x) * 4 + 3] = (uint8_t)
-                       (C18GlassClamp(coverage * 0.012, 0, 1) * 255 + 0.5);
+                       (C18GlassClamp(coverage * (0.012 * 1.50), 0, 1) * 255 + 0.5);
         }
     }
     free(horizontal);
@@ -132,7 +132,7 @@ static BOOL C18RenderShadow(C18GlassRequest *request, C18GlassRaster *raster) {
 }
 
 '''
-REFERENCE_SHA256 = 'fcdae3a835aac4b5f18f98aa42c08e5fd23f882315833ff0b80123dbc2ecddb9'
+REFERENCE_SHA256 = '9b126580113f6801be0baa0cbe21daff80939fd91cd519d05a3256fb2e9d0dca'
 
 HEADER = r'''
 #include "C18GlassMath.h"

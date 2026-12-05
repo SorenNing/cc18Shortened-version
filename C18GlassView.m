@@ -113,7 +113,7 @@ static C18EdgePixel C18EvaluateEdge(C18GlassSDF g, BOOL dark) {
     double level = 0;
     if (inside > 0) {
         const double depth = fmax(-d, 0);
-        level = C18GlowProfile(depth / 1.05, dark) * (1.30 * 1.40) * pow(ny2, 0.8) * inside;
+        level = C18GlowProfile(depth / 1.05, dark) * (1.30 * 1.40 * 1.50) * pow(ny2, 0.8) * inside;
         if (ny < 0) {
             const double t = (depth - 33) / 18;
             a += 0.016 * exp(-t * t) * ny2 * inside;
@@ -121,7 +121,7 @@ static C18EdgePixel C18EvaluateEdge(C18GlassSDF g, BOOL dark) {
         const double t = depth / 35;
         a += 0.021 * exp(-t * t) * nx2 * inside;
     }
-    pixel.shade = (uint8_t)(C18GlassClamp(a, 0, 1) * 255);
+    pixel.shade = (uint8_t)(C18GlassClamp(a * 1.50, 0, 1) * 255);
     pixel.glow = (uint8_t)C18GlassClamp(level, 0, 255);
     return pixel;
 }
@@ -252,7 +252,7 @@ static BOOL C18RenderShadow(C18GlassRequest *request, C18GlassRaster *raster) {
                     coverage += horizontal[(size_t)row * width + x] * weights[k + reach];
             }
             bytes[(y * width + x) * 4 + 3] = (uint8_t)
-                       (C18GlassClamp(coverage * 0.012, 0, 1) * 255 + 0.5);
+                       (C18GlassClamp(coverage * (0.012 * 1.50), 0, 1) * 255 + 0.5);
         }
     }
     free(horizontal);
@@ -443,7 +443,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     [self.layer addSublayer:_warmTintLayer];
     _resizeShadow=[CAShapeLayer layer];
     _resizeShadow.fillColor=UIColor.blackColor.CGColor;
-    _resizeShadow.opacity=0.012;
+    _resizeShadow.opacity=0.012 * 1.50;
     _resizeShadow.shadowOpacity=1;
     _resizeShadow.shadowRadius=2.8;
     _resizeShadow.shadowOffset=CGSizeMake(0,8.03);
@@ -740,7 +740,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     _resizeRim.path=innerPath;
     CGPathRelease(outerPath);
     CGPathRelease(innerPath);
-    _resizeRim.strokeColor=[UIColor colorWithWhite:1 alpha:s.dark ? 0.18 : 0.14].CGColor;
+    _resizeRim.strokeColor=[UIColor colorWithWhite:1 alpha:s.dark ? 0.27 : 0.21].CGColor;
     _resizeRim.hidden=_resizeShadow.hidden=NO;
     [CATransaction commit];
 }

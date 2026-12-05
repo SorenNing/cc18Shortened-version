@@ -66,7 +66,7 @@ int main(void){
  }
  // Width +5% maps the new falloff to the exact old profile coordinate.
  assert(fabs(C18GlowProfile(8.4/1.05,0)-C18GlowProfile(8,0))<1e-8);
- assert(fabs((1.30*1.40)/1.30-1.40)<1e-8);
+ assert(fabs((1.30*1.40*1.50)/(1.30*1.40)-1.50)<1e-8);
  // Current-radius compact image must differ from stretching the old radius.
  C18GlassRaster old=render(spec(120,120,12,3,0)),now=render(spec(120,120,42,3,0));
  size_t n=(size_t)(124*3)*(124*3)*4;

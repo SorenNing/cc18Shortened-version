@@ -192,7 +192,7 @@ assert 'C18LookupCachedRaster' in renderer and 'C18CacheEntries = 32' in rendere
 assert 'C18GlassSuppressSurface' in host and 'p.clipsToBounds=NO' in host
 print('ALL_MODULES_EDGE_FLASH_AND_TINT_OK')
 
-assert 'C18GlowProfile(depth / 1.05, dark) * (1.30 * 1.40)' in renderer
+assert 'C18GlowProfile(depth / 1.05, dark) * (1.30 * 1.40 * 1.50)' in renderer
 assert 'colorWithRed:0.46 green:0.44 blue:0.41 alpha:0.10' in renderer
 assert '@[_neutralTintLayer,_warmTintLayer]' in renderer
 assert '_warmTintLayer.hidden=YES' in renderer
