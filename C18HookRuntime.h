@@ -32,11 +32,29 @@ static inline BOOL C18HookTypeMatches(const char *actual,const char *expected) {
 }
 static inline BOOL C18HookSignatureMatches(Method method,const char *result,NSArray<NSString *> *arguments) {
     if (!method || method_getNumberOfArguments(method)!=arguments.count+2) return NO;
-    char *type=method_copyReturnType(method);BOOL valid=C18HookTypeMatches(type,result);free(type);
+    char buf[64];
+    buf[sizeof(buf)-1]='\0';
+    buf[sizeof(buf)-2]='\0';
+    method_getReturnType(method,buf,sizeof(buf));
+    BOOL valid;
+    if (buf[sizeof(buf)-2]!='\0') {
+        char *type=method_copyReturnType(method);
+        valid=C18HookTypeMatches(type,result);
+        free(type);
+    } else {
+        valid=C18HookTypeMatches(buf,result);
+    }
     for (NSUInteger i=0;valid && i<arguments.count+2;i++) {
         const char *expected=i==0?"@":i==1?":":[arguments[i-2] UTF8String];
-        type=method_copyArgumentType(method,(unsigned int)i);
-        valid=C18HookTypeMatches(type,expected);free(type);
+        buf[sizeof(buf)-2]='\0';
+        method_getArgumentType(method,(unsigned int)i,buf,sizeof(buf));
+        if (buf[sizeof(buf)-2]!='\0') {
+            char *type=method_copyArgumentType(method,(unsigned int)i);
+            valid=C18HookTypeMatches(type,expected);
+            free(type);
+        } else {
+            valid=C18HookTypeMatches(buf,expected);
+        }
     }
     return valid;
 }

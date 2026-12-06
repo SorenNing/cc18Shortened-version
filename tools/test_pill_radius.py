@@ -91,13 +91,19 @@ assert 'C18PillPrepareTile(view);' in host
 assert 'C18PillApplyFocusRadius(view);' in host
 assert 'C18PillSyncSliders(view);' in host
 assert 'C18PillSyncSliderView(slider);' in slider_inc
-assert 'static BOOL installed[5];' in inc
+assert 'static BOOL installed[7];' in inc
 for sel in ('_cornerRadius', 'compactRadius', '_updateBackgroundRadius', 'setContinuousSliderCornerRadius:'):
     assert f'"{sel}"' in inc
 assert 'CCUIContinuousSliderView' in inc
+assert 'CCUISteppedSliderView' in inc
+assert 'MediaControlsVolumeSliderView' in inc
+assert 'C18PillUpdateSteppedSliderMasks' in inc and '_stepBackgroundViews' in inc
 assert 'C18PillSliderCapsuleRadius' in inc
 assert 'C18SliderAnimationCapsuleRadius' in (ROOT / 'C18SliderAnimation.h').read_text()
 assert 'MRUContinuousSliderView' in inc
+assert 'MRUVolumeSlider' in host
+assert '!background.hidden' in slider_inc
+assert 'C18ClockLayerMaybeWatched' in (ROOT / 'C18SliderClock.inc').read_text()
 assert 'valueIndicatorClippingView' in inc
 assert 'kCACornerCurveCircular' in inc
 assert 'C18PillUpdateSliderFillMask' in inc
@@ -123,6 +129,7 @@ backdrop_inc = (ROOT / 'C18GlassBackdrop.inc').read_text()
 assert '#include "C18GlassBackdrop.inc"' in host
 assert 'C18GlassInstallBackdropRecipe();' in host
 assert 'C18GlassEnsureShellBackdrop(shell);' in host
+assert 'C18BackdropRecipeName' in backdrop_inc
 assert 'c18LightBackdrop' in backdrop_inc and 'c18DarkBackdrop' in backdrop_inc
 assert 'UIUserInterfaceStyleDark' in backdrop_inc
 assert 'materialViewWithRecipeNamed:inBundle:options:initialWeighting:scaleAdjustment:' in backdrop_inc

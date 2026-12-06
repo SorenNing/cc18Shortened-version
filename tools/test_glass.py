@@ -194,7 +194,7 @@ print('ALL_MODULES_EDGE_FLASH_AND_TINT_OK')
 
 assert 'C18GlowProfile(depth / 1.35, dark) * (1.30 * 1.40 * 1.50)' in renderer
 assert 'colorWithRed:0.46 green:0.44 blue:0.41 alpha:0.10' in renderer
-assert '@[_neutralTintLayer,_warmTintLayer]' in renderer
+assert 'CALayer *tints[2]={_neutralTintLayer,_warmTintLayer};' in renderer
 assert '_warmTintLayer.hidden=YES' in renderer
 refresh=renderer.split('- (void)c18RefreshGeometry {',1)[1].split('- (void)c18LayoutTints:',1)[0]
 assert 'if (_installedRaster) [self c18RetargetRaster:spec]' in refresh

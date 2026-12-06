@@ -59,9 +59,11 @@ static UIView *C18SliderCurrentBackground(UIView *slider) {
     if (!C18SliderWithin(fill,slider) || fill==slider) fill=nil;
     if (!C18SliderWithin(glyph,slider) || glyph==slider) glyph=nil;
     UIView *background=C18FiveObject(slider,sel_registerName("backgroundView"));
-    if (!C18SliderOnTrack(background,slider,fill,glyph)) background=C18GlassIvar(slider,"_backgroundView");
-    if (!C18SliderOnTrack(background,slider,fill,glyph)) background=C18GlassIvar(slider,"_materialView");
-    return C18SliderOnTrack(background,slider,fill,glyph) ? background : nil;
+    if (!background || background.hidden || !C18SliderOnTrack(background,slider,fill,glyph))
+        background=C18GlassIvar(slider,"_backgroundView");
+    if (!background || background.hidden || !C18SliderOnTrack(background,slider,fill,glyph))
+        background=C18GlassIvar(slider,"_materialView");
+    return (background && !background.hidden && C18SliderOnTrack(background,slider,fill,glyph)) ? background : nil;
 }
 
 static BOOL C18SliderBackgroundChanged(UIView *slider, C18GlassBinding *binding) {
@@ -475,6 +477,23 @@ static void C18SliderTrack(UIView *slider, UIView *scope, NSMutableSet<UIView *>
         objc_setAssociatedObject(slider,&c18SliderSelectionKey,selection,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     C18SliderAdoptBinding(slider,selection,binding);
+    // On iOS 16 legacy sliders (e.g. MRUContinuousSliderView), a second native
+    // MTMaterialView (_backgroundView or _materialView) can coexist alongside
+    // CC18's ControlCenterModuleBackground. Reversibly suppress any unmasked
+    // duplicate track material so its 35% native corners never bleed behind glass.
+    UIView *extraCandidates[3]={
+        C18FiveObject(slider,sel_registerName("backgroundView")),
+        C18GlassIvar(slider,"_backgroundView"),
+        C18GlassIvar(slider,"_materialView")
+    };
+    for (NSUInteger i=0;i<3;i++) {
+        UIView *extra=extraCandidates[i];
+        if (!extra || extra==anchor || !C18SliderOnTrack(extra,slider,fill,glyph)) continue;
+        if (C18SliderRelated(extra,anchor)) continue;
+        if (C18GlassDedicatedMaterial(extra) && !extra.interactions.count) {
+            C18GlassSuppressSurface(extra,binding.glass.ready);
+        }
+    }
     // Always sample newly bound/reparented tracks. Animation keys may not exist
     // yet inside UIView's animation block, and may live on a parent rotor.
     C18SliderSyncGeometry(slider);
@@ -552,9 +571,9 @@ static void C18SliderBeginShellTransition(id shell,id module) {
     C18SliderRefreshOwner(owner);
 }
 
-static IMP c18SliderLayoutOriginal[3];
-static IMP c18SliderFluidOriginal[3];
-static IMP c18SliderElasticOriginal[3];
+static IMP c18SliderLayoutOriginal[5];
+static IMP c18SliderFluidOriginal[5];
+static IMP c18SliderElasticOriginal[5];
 
 static void C18SliderSyncHook(UIView *slider) {
     if (!NSThread.isMainThread || !slider.window) return;
@@ -589,19 +608,24 @@ static void C18SliderElastic##I(id self, SEL cmd) { \
 C18_SLIDER_CLASS_HOOKS(0)
 C18_SLIDER_CLASS_HOOKS(1)
 C18_SLIDER_CLASS_HOOKS(2)
+C18_SLIDER_CLASS_HOOKS(3)
+C18_SLIDER_CLASS_HOOKS(4)
 #undef C18_SLIDER_CLASS_HOOKS
 
 static void C18GlassInstallSliders(void) {
     C18SliderInstallNativeClock();
-    static BOOL installed[3][3];
-    const char *classes[3]={"CCUIBaseSliderView","CCUIContinuousSliderView","MRUContinuousSliderView"};
-    const IMP layoutHooks[3]={(IMP)C18SliderLayout0,(IMP)C18SliderLayout1,(IMP)C18SliderLayout2};
-    const IMP fluidHooks[3]={(IMP)C18SliderFluid0,(IMP)C18SliderFluid1,(IMP)C18SliderFluid2};
-    const IMP elasticHooks[3]={(IMP)C18SliderElastic0,(IMP)C18SliderElastic1,(IMP)C18SliderElastic2};
+    static BOOL installed[5][3];
+    const char *classes[5]={
+        "CCUIBaseSliderView","CCUIContinuousSliderView","MRUContinuousSliderView",
+        "CCUISteppedSliderView","MediaControlsVolumeSliderView"
+    };
+    const IMP layoutHooks[5]={(IMP)C18SliderLayout0,(IMP)C18SliderLayout1,(IMP)C18SliderLayout2,(IMP)C18SliderLayout3,(IMP)C18SliderLayout4};
+    const IMP fluidHooks[5]={(IMP)C18SliderFluid0,(IMP)C18SliderFluid1,(IMP)C18SliderFluid2,(IMP)C18SliderFluid3,(IMP)C18SliderFluid4};
+    const IMP elasticHooks[5]={(IMP)C18SliderElastic0,(IMP)C18SliderElastic1,(IMP)C18SliderElastic2,(IMP)C18SliderElastic3,(IMP)C18SliderElastic4};
     SEL layoutSel=@selector(layoutSubviews);
     SEL fluidSel=sel_registerName("_handleFluidSliderInteractionUpdate:");
     SEL elasticSel=sel_registerName("layoutElasticContentViews");
-    for (NSUInteger i=0;i<3;i++) {
+    for (NSUInteger i=0;i<5;i++) {
         Class cls=objc_getClass(classes[i]);
         if (!cls) continue;
         Class sup=class_getSuperclass(cls);

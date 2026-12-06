@@ -24,9 +24,11 @@ prefix=r'''
 @property(nonatomic,weak) UIView *parent;
 @property(nonatomic,strong) UIView *window;
 @property(nonatomic,strong) UIView *backgroundView;
+@property(nonatomic,strong) UIView *materialView;
 @property(nonatomic,strong) UIView *valueIndicatorClippingView;
 @property(nonatomic,strong) UIView *glyphContainerView;
 @property(nonatomic,strong) NSArray *interactions;
+@property(nonatomic) BOOL hidden;
 @property(nonatomic) BOOL material;
 @property(nonatomic) BOOL dedicated;
 - (BOOL)isDescendantOfView:(UIView *)view;
@@ -69,6 +71,7 @@ static UIView *lastRefresh;
 static id C18FiveLiveShell(void){ return liveRoot; }
 static UIView *C18GlassIvar(id shell,const char *ivar){
  if (!strcmp(ivar,"_backgroundView")) return ((UIView *)shell).backgroundView;
+ if (!strcmp(ivar,"_materialView")) return ((UIView *)shell).materialView;
  return shell;
 }
 static BOOL C18GlassIs(id view,const char *name){ (void)view;(void)name;return NO; }
@@ -107,6 +110,18 @@ int main(void){@autoreleasepool {
  slider.backgroundView=nil;
  CHECK(!C18SliderBackgroundChanged(slider,b));
  CHECK(C18SliderRetainReparentedBinding(b,root));
+ // iOS 16 legacy restyle hides native _materialView and inserts CC18's own
+ // visible background: hidden _materialView must NOT trigger background change.
+ UIView *hiddenMat=[UIView new];hiddenMat.parent=slider;hiddenMat.window=win;
+ hiddenMat.hidden=YES;slider.materialView=hiddenMat;
+ CHECK(C18SliderCurrentBackground(slider)==nil);
+ CHECK(!C18SliderBackgroundChanged(slider,b));
+ CHECK(C18SliderRetainReparentedBinding(b,root));
+ // Visible _materialView (iOS 17) is still recognized as a background change.
+ hiddenMat.hidden=NO;
+ CHECK(C18SliderCurrentBackground(slider)==hiddenMat);
+ CHECK(C18SliderBackgroundChanged(slider,b));
+ slider.materialView=nil;
  // A wrapper getter around the same material is not a new background.
  UIView *wrapper=[UIView new];wrapper.parent=slider;wrapper.window=win;
  anchor.parent=wrapper;slider.backgroundView=wrapper;

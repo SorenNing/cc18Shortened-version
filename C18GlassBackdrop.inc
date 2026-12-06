@@ -9,6 +9,21 @@ static NSString *const kC18LightBackdropRecipe = @"c18LightBackdrop";
 static NSString *const kC18DarkBackdropRecipe = @"c18DarkBackdrop";
 static IMP c18MaterialRecipeOriginal;
 static char c18BackdropFailedTargetKey;
+static __weak UIView *c18BackdropVerifiedView;
+static NSString *c18BackdropVerifiedTarget;
+
+static NSString *C18BackdropRecipeName(UIView *bg) {
+    if (!bg) return nil;
+    SEL sel = sel_registerName("recipeName");
+    id name = C18FiveObject(bg, sel);
+    if ([name isKindOfClass:NSString.class]) return name;
+    name = C18FiveObject(bg.layer, sel);
+    if ([name isKindOfClass:NSString.class]) return name;
+    name = C18GlassIvar(bg, "_recipeName");
+    if ([name isKindOfClass:NSString.class]) return name;
+    name = C18GlassIvar(bg.layer, "_recipeName");
+    return [name isKindOfClass:NSString.class] ? name : nil;
+}
 
 static NSString *C18GlassTargetBackdropRecipe(UIView *view) {
     UIUserInterfaceStyle style = view ? view.traitCollection.userInterfaceStyle : UIUserInterfaceStyleUnspecified;
@@ -39,7 +54,8 @@ static void C18GlassInstallBackdropRecipe(void) {
     Class cls = objc_getClass("MTMaterialView");
     Class meta = cls ? object_getClass(cls) : Nil;
     SEL sel = sel_registerName("materialViewWithRecipeNamed:inBundle:options:initialWeighting:scaleAdjustment:");
-    if (meta && C18HookCanInstall(meta, sel, "@", @[@"@", @"@", @"Q", @"d", @"@?"])) {
+    if (meta && (C18HookCanInstall(meta, sel, "@", @[@"@", @"@", @"Q", @"d", @"@?"]) ||
+                 C18HookCanInstall(meta, sel, "@", @[@"@", @"@", @"Q", @"d", @"@"]))) {
         installed = YES;
         MSHookMessageEx(meta, sel, (IMP)C18BackdropMaterialFactoryHook, &c18MaterialRecipeOriginal);
     }
@@ -57,8 +73,14 @@ static void C18GlassEnsureShellBackdrop(id shell) {
     UIView *root = C18GlassIvar(shell, "_root");
     NSString *target = C18GlassTargetBackdropRecipe(root ?: bg);
 
-    id curName = C18FiveObject(bg, sel_registerName("recipeName"));
-    if ([curName isKindOfClass:NSString.class] && [curName isEqualToString:target]) return;
+    if (bg == c18BackdropVerifiedView && [target isEqualToString:c18BackdropVerifiedTarget]) return;
+
+    NSString *curName = C18BackdropRecipeName(bg);
+    if ([curName isEqualToString:target]) {
+        c18BackdropVerifiedView = bg;
+        c18BackdropVerifiedTarget = target;
+        return;
+    }
 
     NSString *failed = objc_getAssociatedObject(bg, &c18BackdropFailedTargetKey);
     if ([failed isEqualToString:target]) return;
@@ -71,8 +93,8 @@ static void C18GlassEnsureShellBackdrop(id shell) {
         objc_setAssociatedObject(bg, &c18BackdropFailedTargetKey, target, OBJC_ASSOCIATION_COPY_NONATOMIC);
         return;
     }
-    id freshName = C18FiveObject(fresh, sel_registerName("recipeName"));
-    if (![freshName isKindOfClass:NSString.class] || ![freshName isEqualToString:target]) {
+    NSString *freshName = C18BackdropRecipeName(fresh);
+    if (![freshName isEqualToString:target]) {
         objc_setAssociatedObject(bg, &c18BackdropFailedTargetKey, target, OBJC_ASSOCIATION_COPY_NONATOMIC);
         return;
     }
@@ -109,4 +131,6 @@ static void C18GlassEnsureShellBackdrop(id shell) {
     [superview insertSubview:fresh aboveSubview:bg];
     [bg removeFromSuperview];
     object_setIvarWithStrongDefault(shell, bgIvar, fresh);
+    c18BackdropVerifiedView = fresh;
+    c18BackdropVerifiedTarget = target;
 }

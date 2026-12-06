@@ -1,6 +1,18 @@
-# CC18 八模块版 · 1.0.29 亮度/音量滑杆玻璃底座与白填充 50% 半圆角完全同源
+# CC18 八模块版 · 1.0.30 零画质变动性能优化、iOS 16 滑杆/背景适配与手电筒步进滑杆圆角修复
 
 独立仓库 `SorenNing/cc18Shortened-version`，以软件源 1.0 的 79 文件快照为基线，不含已撤回的圆角滑块测试版。原核心仍由 `Vendor/baseline-*.deb` 提供。
+
+## 1.0.30 零画质变动性能优化、iOS 16 全面适配与手电筒展开圆角修复
+
+- **零画质变动性能 / 发热 / 流畅度优化**（58 例 53,634,700 RGBA 字节逐字节一致，冻结基准 SHA256 `741e0d24...` 不变）：
+  - `C18SliderClock.inc` & `C18GlassPillRadius.inc`：为 12 个全局 `CALayer` 钩子增加无锁原子监听表过滤（`C18ClockLayerMaybeWatched`），控制中心关闭或非托管图层仅做 1 次 relaxed atomic 读取即放行，消除全 SpringBoard 高频 `objc_getAssociatedObject` 全局关联表锁竞争；
+  - `C18GlassView.m`：`C18RenderEdges` 增加精确左右镜像复用，`C18RenderShadow` 增加上下对称 `erfc` 行复用、跳过空核行与 L1 友好行优先卷积（单轮光栅 SDF 降 87%、erfc 降 73%、exp 降 88%、pow 降 89%），`c18RefreshGeometry` 增加稳态 `_installedBounds` 零分配快返，`c18LayoutTints:radius:` 消除临时 `NSArray` 分配与冗余图层写入；
+  - `C18GlassHost.m`、`C18HookRuntime.h`、`C18FiveConfig.m`、`C18GlassBackdrop.inc`：`C18GlassIs` 19 类静态指针缓存、`C18GlassGeometryAnimation` 零分配前缀匹配、签名校验改为栈缓冲零 `malloc/free`、稳态全屏背景 O(1) 验证缓存、非编辑态跳过 `c18Layout0` 冗余 `CATransaction` 事务。
+- **iOS 16 系统适配（音量/亮度滑杆与全屏背景配方）**：
+  - `C18GlassSlider.inc` & `C18GlassHost.m`：`C18SliderCurrentBackground` 过滤已被 CC18 `_C18SliderLegacyRestyle` 隐藏的 iOS 16 原生 `MRUContinuousSliderView._materialView`（`!background.hidden`），防止错误触发 `C18SliderBackgroundChanged` 导致 CC18 自建深色 35% 圆角底材从 50% 玻璃四角漏出；同滑杆存在双原生材质层时可逆抑制冗余层；补齐 `MediaControlsVolumeSliderView` 与 `MRUVolumeSlider` 识别/钩子；
+  - `C18GlassBackdrop.inc`：`C18BackdropRecipeName` 兼容 iOS 16/17 的 `recipeName` / `layer.recipeName` / `_recipeName`，并接受 `@?` 与 `@` 两种 `scaleAdjustment:` 编码。
+- **手电筒展开态（`CCUISteppedSliderView`）底部圆角错位修复**：
+  - `C18GlassPillRadius.inc`、`C18GlassSlider.inc`、`C18GlassHost.m`：补齐 `CCUISteppedSliderView` 的 `setContinuousSliderCornerRadius:` 与布局钩子，在 `C18ButtonModuleView` 展开态与 `C18GlassWalk` 中同步调用 `C18PillUpdateSteppedSliderMasks`，对 `_stepBackgroundViews` 各档位视图加挂与 `C18GlassView` 完全同源（`2/3 pt` 内缩、`0.5 × shortSide` 真圆弧）的原生 `CALayer` 蒙版并升级裁剪子容器圆角，保留玻璃外缘亮暗边与投影不被裁切。
 
 ## 1.0.29 修复音量/亮度滑杆玻璃底座停留在原生 35% 圆角、收起与稳态露灰角
 

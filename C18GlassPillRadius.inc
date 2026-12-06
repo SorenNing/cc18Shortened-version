@@ -253,8 +253,13 @@ static char c18FillMaskLayerStatesKey;
 @property(nonatomic) BOOL blockedUnnamedFill;
 @property(nonatomic) BOOL blockedUnnamedRef;
 @property(nonatomic) BOOL writing;
+@property(nonatomic,strong) NSMutableSet<NSNumber *> *watchedPtrs;
 @end
 @implementation C18FillMaskState
+- (void)dealloc {
+    for (NSNumber *n in _watchedPtrs) C18ClockWatchRemovePtr((uintptr_t)n.unsignedLongLongValue);
+    [_watchedPtrs removeAllObjects];
+}
 @end
 
 static UIView *C18PillSliderFillView(UIView *slider) {
@@ -283,13 +288,26 @@ static void C18FillMaskRegisterLayer(CALayer *layer, C18FillMaskState *state) {
         table = [NSHashTable weakObjectsHashTable];
         objc_setAssociatedObject(layer, &c18FillMaskLayerStatesKey, table, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    [table addObject:state];
+    NSNumber *key = @((unsigned long long)(uintptr_t)(__bridge void *)layer);
+    if (!state.watchedPtrs) state.watchedPtrs = [NSMutableSet set];
+    if (![table containsObject:state]) {
+        [table addObject:state];
+    }
+    if (![state.watchedPtrs containsObject:key]) {
+        [state.watchedPtrs addObject:key];
+        C18ClockWatchAdd(layer);
+    }
 }
 
 static void C18FillMaskUnregisterLayer(CALayer *layer, C18FillMaskState *state) {
     if (!layer || !state) return;
     NSHashTable<C18FillMaskState *> *table = objc_getAssociatedObject(layer, &c18FillMaskLayerStatesKey);
     [table removeObject:state];
+    NSNumber *key = @((unsigned long long)(uintptr_t)(__bridge void *)layer);
+    if ([state.watchedPtrs containsObject:key]) {
+        [state.watchedPtrs removeObject:key];
+        C18ClockWatchRemove(layer);
+    }
 }
 
 static void C18FillMaskRemoveMappedKey(CALayer *mask,
@@ -696,12 +714,80 @@ static BOOL C18PillSliderIsAnimating(UIView *slider, UIView *refView, UIView *fi
            (fill && fill != slider && C18GlassChainInFlight(fill));
 }
 
+static char c18PillStepMaskKey;
+
+// Clip CCUISteppedSliderView's discrete step segments (_stepBackgroundViews,
+// e.g. expanded Flashlight bottom "off" and top lit segments) to the exact
+// inset 50% circular capsule matching C18GlassView, without setting
+// clipsToBounds on the slider itself (preserving glass rim & outer shadow).
+static void C18PillUpdateSteppedSliderMasks(UIView *slider) {
+    if (!NSThread.isMainThread || !C18GlassIs(slider, "CCUISteppedSliderView")) return;
+    if (!C18PillSliderShouldBeCapsule(slider)) return;
+    UIView *refView = C18PillSliderReferenceView(slider);
+    if (!refView || !C18GlassFiniteRect(refView.bounds)) refView = slider;
+    CGRect refBounds = refView.bounds;
+    if (!C18GlassFiniteRect(refBounds)) return;
+    CGFloat shortSide = MIN(refBounds.size.width, refBounds.size.height);
+    CGFloat longSide = MAX(refBounds.size.width, refBounds.size.height);
+    if (longSide < shortSide * 1.15) return;
+    const CGFloat bodyInset = 2.0 / 3.0;
+    CGRect insetRef = CGRectInset(refBounds, bodyInset, bodyInset);
+    if (!C18GlassFiniteRect(insetRef)) insetRef = refBounds;
+    CGFloat insetPill = MIN(insetRef.size.width, insetRef.size.height) * 0.5;
+    CGFloat fullPill = shortSide * 0.5;
+
+    id stepsObj = C18GlassIvar(slider, "_stepBackgroundViews");
+    if (![stepsObj isKindOfClass:NSArray.class])
+        stepsObj = C18FiveObject(slider, sel_registerName("stepBackgroundViews"));
+    [UIView performWithoutAnimation:^{
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        if ([stepsObj isKindOfClass:NSArray.class]) {
+            for (UIView *step in (NSArray *)stepsObj) {
+                if (![step isKindOfClass:UIView.class] || ![step isDescendantOfView:slider] ||
+                    !C18GlassFiniteRect(step.bounds)) continue;
+                CGRect capInStep = [step convertRect:insetRef fromView:refView];
+                if (!C18GlassFiniteRect(capInStep)) continue;
+                CALayer *mask = objc_getAssociatedObject(step, &c18PillStepMaskKey);
+                if (!mask) {
+                    mask = [CALayer layer];
+                    mask.backgroundColor = UIColor.blackColor.CGColor;
+                    mask.cornerCurve = kCACornerCurveCircular;
+                    mask.actions = @{
+                        @"bounds": NSNull.null, @"position": NSNull.null,
+                        @"cornerRadius": NSNull.null, @"frame": NSNull.null
+                    };
+                    objc_setAssociatedObject(step, &c18PillStepMaskKey, mask, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                }
+                if (step.layer.cornerRadius != 0) step.layer.cornerRadius = 0;
+                if (!CGRectEqualToRect(mask.frame, capInStep)) mask.frame = capInStep;
+                if (fabs(mask.cornerRadius - insetPill) > 0.01) mask.cornerRadius = insetPill;
+                if (mask.cornerCurve != kCACornerCurveCircular) mask.cornerCurve = kCACornerCurveCircular;
+                if (!step.layer.mask || step.layer.mask == mask) step.layer.mask = mask;
+            }
+        }
+        // Also upgrade any full-height clipping container inside the stepped slider
+        // (excluding C18GlassView so outer rim/shadow stay unclipped).
+        for (UIView *sub in slider.subviews) {
+            if ([sub isKindOfClass:C18GlassView.class] || !C18GlassFiniteRect(sub.bounds)) continue;
+            if (sub.layer.cornerRadius > 0 &&
+                fabs(sub.bounds.size.width - refBounds.size.width) <= 2.0 &&
+                fabs(sub.bounds.size.height - refBounds.size.height) <= 2.0) {
+                sub.layer.cornerCurve = kCACornerCurveCircular;
+                if (fabs(sub.layer.cornerRadius - fullPill) > 0.25) sub.layer.cornerRadius = fullPill;
+            }
+        }
+        [CATransaction commit];
+    }];
+}
+
 // Keep background layer & anchor material circular; clip white fill strictly via native CA mask.
-static void C18PillApplySliderFillRadius(UIView *slider, CGFloat radius, BOOL withoutAnimation) {
+static void C18PillApplySliderFillRadiusWithState(UIView *slider, CGFloat radius,
+                                                  BOOL withoutAnimation, int knownAnimating) {
     if (!slider || !isfinite(radius) || radius <= 0) return;
     void (^applyTrack)(UIView *) = ^(UIView *v) {
         if (![v isKindOfClass:UIView.class]) return;
-        v.layer.cornerCurve = kCACornerCurveCircular;
+        if (v.layer.cornerCurve != kCACornerCurveCircular) v.layer.cornerCurve = kCACornerCurveCircular;
         if (![v.layer animationForKey:@"cornerRadius"] && C18GlassFiniteRect(v.bounds)) {
             CGFloat vMax = MIN(v.bounds.size.width, v.bounds.size.height) * 0.5;
             CGFloat vR = (vMax > 0 && radius > vMax && ![v.layer animationForKey:@"bounds"]) ? vMax : radius;
@@ -709,7 +795,8 @@ static void C18PillApplySliderFillRadius(UIView *slider, CGFloat radius, BOOL wi
         }
     };
     void (^apply)(void) = ^{
-        slider.layer.cornerCurve = kCACornerCurveCircular;
+        if (slider.layer.cornerCurve != kCACornerCurveCircular)
+            slider.layer.cornerCurve = kCACornerCurveCircular;
         if (slider.layer.cornerRadius > 0 && ![slider.layer animationForKey:@"cornerRadius"] &&
             fabs(slider.layer.cornerRadius - radius) > 0.25) {
             slider.layer.cornerRadius = radius;
@@ -729,11 +816,24 @@ static void C18PillApplySliderFillRadius(UIView *slider, CGFloat radius, BOOL wi
     } else {
         apply();
     }
-    UIView *refView = C18PillSliderReferenceView(slider);
-    UIView *fill = C18PillSliderFillView(slider);
-    BOOL animating = C18PillSliderIsAnimating(slider, refView, fill);
+    BOOL animating;
+    if (knownAnimating >= 0) {
+        animating = (knownAnimating != 0);
+    } else {
+        UIView *refView = C18PillSliderReferenceView(slider);
+        UIView *fill = C18PillSliderFillView(slider);
+        animating = C18PillSliderIsAnimating(slider, refView, fill);
+    }
     C18PillUpdateSliderFillMask(slider, animating);
+    if (C18GlassIs(slider, "CCUISteppedSliderView")) C18PillUpdateSteppedSliderMasks(slider);
 }
+
+static void C18PillApplySliderFillRadius(UIView *slider, CGFloat radius, BOOL withoutAnimation) {
+    C18PillApplySliderFillRadiusWithState(slider, radius, withoutAnimation, -1);
+}
+
+static IMP c18PillSteppedSliderRadiusOriginal;
+static IMP c18PillMediaVolSliderRadiusOriginal;
 
 static void C18PillSetSliderRadiusCommon(UIView *self, SEL cmd, CGFloat radius, IMP original) {
     CGFloat out = radius;
@@ -755,6 +855,14 @@ static void C18PillSetSliderRadius(UIView *self, SEL cmd, CGFloat radius) {
 
 static void C18PillSetMRUSliderRadius(UIView *self, SEL cmd, CGFloat radius) {
     C18PillSetSliderRadiusCommon(self, cmd, radius, c18PillMRUSliderRadiusOriginal);
+}
+
+static void C18PillSetSteppedSliderRadius(UIView *self, SEL cmd, CGFloat radius) {
+    C18PillSetSliderRadiusCommon(self, cmd, radius, c18PillSteppedSliderRadiusOriginal);
+}
+
+static void C18PillSetMediaVolSliderRadius(UIView *self, SEL cmd, CGFloat radius) {
+    C18PillSetSliderRadiusCommon(self, cmd, radius, c18PillMediaVolSliderRadiusOriginal);
 }
 
 static void C18PillSyncSliderView(UIView *slider) {
@@ -782,8 +890,11 @@ static void C18PillSyncSliderView(UIView *slider) {
             }];
         }
     }
-    if (!animating) C18PillApplySliderFillRadius(slider, pill, YES);
-    else C18PillUpdateSliderFillMask(slider, YES);
+    if (!animating) C18PillApplySliderFillRadiusWithState(slider, pill, YES, 0);
+    else {
+        C18PillUpdateSliderFillMask(slider, YES);
+        if (C18GlassIs(slider, "CCUISteppedSliderView")) C18PillUpdateSteppedSliderMasks(slider);
+    }
 }
 
 static void C18PillSyncSliders(UIView *owner) {
@@ -828,7 +939,7 @@ static void C18PillSyncSliders(UIView *owner) {
 }
 
 static void C18GlassInstallPillRadius(void) {
-    static BOOL installed[5];
+    static BOOL installed[7];
     Class modCls = objc_getClass("C18ModuleView");
     SEL modSel = sel_registerName("_cornerRadius");
     if (!installed[0] && C18HookCanInstall(modCls, modSel, "d", @[])) {
@@ -849,17 +960,30 @@ static void C18GlassInstallPillRadius(void) {
     }
     Class sldCls = objc_getClass("CCUIContinuousSliderView") ?: objc_getClass("CCUIBaseSliderView");
     SEL sldSel = sel_registerName("setContinuousSliderCornerRadius:");
+    Method baseM = sldCls ? class_getInstanceMethod(sldCls, sldSel) : NULL;
     if (!installed[3] && C18HookCanInstall(sldCls, sldSel, "v", @[@"d"])) {
         installed[3] = YES;
         MSHookMessageEx(sldCls, sldSel, (IMP)C18PillSetSliderRadius, &c18PillSliderRadiusOriginal);
     }
     Class mruCls = objc_getClass("MRUContinuousSliderView");
-    if (!installed[4] && mruCls && mruCls != sldCls) {
-        Method baseM = sldCls ? class_getInstanceMethod(sldCls, sldSel) : NULL;
-        Method mruM = class_getInstanceMethod(mruCls, sldSel);
-        if (mruM && mruM != baseM && C18HookCanInstall(mruCls, sldSel, "v", @[@"d"])) {
-            installed[4] = YES;
-            MSHookMessageEx(mruCls, sldSel, (IMP)C18PillSetMRUSliderRadius, &c18PillMRUSliderRadiusOriginal);
-        }
+    Method mruM = mruCls ? class_getInstanceMethod(mruCls, sldSel) : NULL;
+    if (!installed[4] && mruCls && mruCls != sldCls && mruM && mruM != baseM &&
+        C18HookCanInstall(mruCls, sldSel, "v", @[@"d"])) {
+        installed[4] = YES;
+        MSHookMessageEx(mruCls, sldSel, (IMP)C18PillSetMRUSliderRadius, &c18PillMRUSliderRadiusOriginal);
+    }
+    Class stepCls = objc_getClass("CCUISteppedSliderView");
+    Method stepM = stepCls ? class_getInstanceMethod(stepCls, sldSel) : NULL;
+    if (!installed[5] && stepCls && stepCls != sldCls && stepM && stepM != baseM && stepM != mruM &&
+        C18HookCanInstall(stepCls, sldSel, "v", @[@"d"])) {
+        installed[5] = YES;
+        MSHookMessageEx(stepCls, sldSel, (IMP)C18PillSetSteppedSliderRadius, &c18PillSteppedSliderRadiusOriginal);
+    }
+    Class mvCls = objc_getClass("MediaControlsVolumeSliderView");
+    Method mvM = mvCls ? class_getInstanceMethod(mvCls, sldSel) : NULL;
+    if (!installed[6] && mvCls && mvCls != sldCls && mvM && mvM != baseM && mvM != mruM && mvM != stepM &&
+        C18HookCanInstall(mvCls, sldSel, "v", @[@"d"])) {
+        installed[6] = YES;
+        MSHookMessageEx(mvCls, sldSel, (IMP)C18PillSetMediaVolSliderRadius, &c18PillMediaVolSliderRadiusOriginal);
     }
 }

@@ -13,11 +13,94 @@
 @property(nonatomic) BOOL validGeometry;
 @property(nonatomic) BOOL blockedUnnamed;
 @property(nonatomic) BOOL installedBeforeAnimation;
+@property(nonatomic) uintptr_t watchedPtr;
 @end
 @implementation C18SliderNativeClock
+- (void)dealloc {
+    if (_watchedPtr) {
+        C18ClockWatchRemovePtr(_watchedPtr);
+        _watchedPtr = 0;
+    }
+}
 @end
 static char c18SliderNativeClockKey;
 static BOOL c18SliderNativeClockAvailable;
+
+// Lock-free watched-layer pointer filter for the 12 global CALayer hooks.
+// When Control Center is closed (count == 0), every SpringBoard CALayer
+// mutation executes a single relaxed atomic load (<1 ns, 0 locks, 0 ObjC).
+// When open, only active slider anchor/fill layers (typically 4-8) pass.
+enum { C18ClockWatchCapacity = 32 };
+static os_unfair_lock c18ClockWatchLock = OS_UNFAIR_LOCK_INIT;
+static _Atomic(uint32_t) c18ClockWatchCount;
+static _Atomic(uint32_t) c18ClockWatchOverflow;
+static _Atomic(uintptr_t) c18ClockWatchSlots[C18ClockWatchCapacity];
+static uint32_t c18ClockWatchRefs[C18ClockWatchCapacity];
+
+static void C18ClockWatchAdd(CALayer *layer) {
+    if (!layer) return;
+    uintptr_t ptr = (uintptr_t)(__bridge void *)layer;
+    os_unfair_lock_lock(&c18ClockWatchLock);
+    int freeIdx = -1;
+    for (int i = 0; i < C18ClockWatchCapacity; i++) {
+        uintptr_t cur = atomic_load_explicit(&c18ClockWatchSlots[i], memory_order_relaxed);
+        if (cur == ptr && c18ClockWatchRefs[i] > 0) {
+            c18ClockWatchRefs[i]++;
+            os_unfair_lock_unlock(&c18ClockWatchLock);
+            return;
+        }
+        if (cur == 0 && freeIdx < 0) freeIdx = i;
+    }
+    if (freeIdx >= 0) {
+        c18ClockWatchRefs[freeIdx] = 1;
+        atomic_store_explicit(&c18ClockWatchSlots[freeIdx], ptr, memory_order_release);
+    } else {
+        atomic_fetch_add_explicit(&c18ClockWatchOverflow, 1, memory_order_release);
+    }
+    atomic_fetch_add_explicit(&c18ClockWatchCount, 1, memory_order_release);
+    os_unfair_lock_unlock(&c18ClockWatchLock);
+}
+
+static void C18ClockWatchRemovePtr(uintptr_t ptr) {
+    if (!ptr) return;
+    os_unfair_lock_lock(&c18ClockWatchLock);
+    for (int i = 0; i < C18ClockWatchCapacity; i++) {
+        uintptr_t cur = atomic_load_explicit(&c18ClockWatchSlots[i], memory_order_relaxed);
+        if (cur == ptr && c18ClockWatchRefs[i] > 0) {
+            if (--c18ClockWatchRefs[i] == 0) {
+                atomic_store_explicit(&c18ClockWatchSlots[i], 0, memory_order_release);
+                uint32_t prev = atomic_load_explicit(&c18ClockWatchCount, memory_order_relaxed);
+                if (prev > 0) atomic_store_explicit(&c18ClockWatchCount, prev - 1, memory_order_release);
+            }
+            os_unfair_lock_unlock(&c18ClockWatchLock);
+            return;
+        }
+    }
+    uint32_t ov = atomic_load_explicit(&c18ClockWatchOverflow, memory_order_relaxed);
+    if (ov > 0) {
+        atomic_store_explicit(&c18ClockWatchOverflow, ov - 1, memory_order_release);
+        uint32_t prev = atomic_load_explicit(&c18ClockWatchCount, memory_order_relaxed);
+        if (prev > 0) atomic_store_explicit(&c18ClockWatchCount, prev - 1, memory_order_release);
+    }
+    os_unfair_lock_unlock(&c18ClockWatchLock);
+}
+
+static void C18ClockWatchRemove(CALayer *layer) {
+    if (!layer) return;
+    C18ClockWatchRemovePtr((uintptr_t)(__bridge void *)layer);
+}
+
+static inline BOOL C18ClockLayerMaybeWatched(CALayer *layer) {
+    if (__builtin_expect(atomic_load_explicit(&c18ClockWatchCount, memory_order_relaxed) == 0, 1))
+        return NO;
+    if (__builtin_expect(atomic_load_explicit(&c18ClockWatchOverflow, memory_order_relaxed) != 0, 0))
+        return YES;
+    uintptr_t ptr = (uintptr_t)(__bridge void *)layer;
+    for (int i = 0; i < C18ClockWatchCapacity; i++) {
+        if (atomic_load_explicit(&c18ClockWatchSlots[i], memory_order_relaxed) == ptr) return YES;
+    }
+    return NO;
+}
 
 static C18SliderNativeClock *C18SliderClockForLayer(CALayer *layer) {
     return objc_getAssociatedObject(layer,&c18SliderNativeClockKey);
@@ -119,8 +202,14 @@ static void C18SliderReleaseNativeClock(C18GlassBinding *binding) {
     C18SliderNativeClock *clock=binding.sliderClock;
     if (!clock) return;
     clock.writing=YES;
-    if (C18SliderClockForLayer(clock.source)==clock)
-        objc_setAssociatedObject(clock.source,&c18SliderNativeClockKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    CALayer *src=clock.source;
+    if (src && C18SliderClockForLayer(src)==clock) {
+        objc_setAssociatedObject(src,&c18SliderNativeClockKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (clock.watchedPtr) {
+        C18ClockWatchRemovePtr(clock.watchedPtr);
+        clock.watchedPtr=0;
+    }
     [binding.glass removeAllNativeClockAnimations];
     clock.binding=nil; clock.slider=nil; binding.sliderClock=nil;
 }
@@ -139,6 +228,8 @@ static void C18SliderAdoptNativeClock(UIView *slider,C18SliderSelection *selecti
     clock.modelBaselines=[NSMutableDictionary dictionary];
     binding.sliderClock=clock;
     objc_setAssociatedObject(clock.source,&c18SliderNativeClockKey,clock,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    clock.watchedPtr=(uintptr_t)(__bridge void *)clock.source;
+    C18ClockWatchAdd(clock.source);
     // Never restart a beginTime=0 animation that was installed before discovery.
     // Most controls are adopted before shell expand/collapse starts. A late
     // discovered background stays native for its existing active geometry.
@@ -227,21 +318,26 @@ static IMP c18ClockAddOriginal,c18ClockRemoveOriginal,c18ClockRemoveAllOriginal;
 static void C18SliderClockAddHook(CALayer *self,SEL cmd,CAAnimation *animation,NSString *key) {
     // Give a discovered source ONE explicit outer transaction, even when
     // UIKit calls addAnimation outside a surrounding UIView animation block.
-    // Unrelated CALayers keep their exact original transaction behavior.
-    BOOL coupled=(C18SliderClockForLayer(self)!=nil || C18FillMaskHasLayerHook(self)) && NSThread.isMainThread;
+    // Unrelated CALayers bypass associated-object locks via lock-free filter.
+    BOOL watched=C18ClockLayerMaybeWatched(self) && NSThread.isMainThread;
+    BOOL coupled=watched && (C18SliderClockForLayer(self)!=nil || C18FillMaskHasLayerHook(self));
     if (coupled) [CATransaction begin];
     if (c18ClockAddOriginal) ((void(*)(id,SEL,id,id))c18ClockAddOriginal)(self,cmd,animation,key);
-    C18SliderClockAdded(self,animation,key);
-    C18FillMaskLayerAdded(self,animation,key);
+    if (watched) {
+        C18SliderClockAdded(self,animation,key);
+        C18FillMaskLayerAdded(self,animation,key);
+    }
     if (coupled) [CATransaction commit];
 }
 static void C18SliderClockRemoveHook(CALayer *self,SEL cmd,NSString *key) {
     if (c18ClockRemoveOriginal) ((void(*)(id,SEL,id))c18ClockRemoveOriginal)(self,cmd,key);
+    if (!C18ClockLayerMaybeWatched(self)) return;
     C18SliderClockRemoved(self,key,NO);
     C18FillMaskLayerRemoved(self,key,NO);
 }
 static void C18SliderClockRemoveAllHook(CALayer *self,SEL cmd) {
     if (c18ClockRemoveAllOriginal) ((void(*)(id,SEL))c18ClockRemoveAllOriginal)(self,cmd);
+    if (!C18ClockLayerMaybeWatched(self)) return;
     C18SliderClockRemoved(self,nil,YES);
     C18FillMaskLayerRemoved(self,nil,YES);
 }
@@ -251,6 +347,7 @@ static IMP c18ClockSpeedOriginal,c18ClockOffsetOriginal,c18ClockBeginOriginal;
 #define C18_CLOCK_SETTER(NAME,TYPE,ORIG) \
 static void NAME(CALayer *self,SEL cmd,TYPE value) { \
     if (ORIG) ((void(*)(id,SEL,TYPE))ORIG)(self,cmd,value); \
+    if (!C18ClockLayerMaybeWatched(self)) return; \
     C18SliderClockSourceChanged(self); \
     C18FillMaskLayerChanged(self); \
 }

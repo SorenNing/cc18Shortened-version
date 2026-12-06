@@ -9,6 +9,8 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #include <math.h>
+#include <os/lock.h>
+#include <stdatomic.h>
 
 extern void MSHookMessageEx(Class, SEL, IMP, IMP *);
 
@@ -70,7 +72,27 @@ static BOOL C18GlassLayerInFlight(CALayer *layer) {
         fabs(p.cornerRadius-layer.cornerRadius)>0.01;
 }
 static BOOL C18GlassIs(id view, const char *name) {
-    Class c=objc_getClass(name);
+    if (!view || !name) return NO;
+    // Cache hot class pointers once resolved non-Nil to avoid thousands of
+    // global ObjC runtime hash lookups per second during layout/120Hz drags.
+    static struct { const char *name; Class cls; } cache[] = {
+        {"C18ModuleView", Nil}, {"C18ConnectivityView", Nil}, {"C18NowPlayingView", Nil},
+        {"C18ButtonModuleView", Nil}, {"C18FocusView", Nil}, {"C18RoundButton", Nil},
+        {"C18Tile", Nil}, {"C18BrightnessView", Nil}, {"C18VolumeView", Nil},
+        {"CCUIBaseSliderView", Nil}, {"CCUIContinuousSliderView", Nil}, {"CCUISteppedSliderView", Nil},
+        {"MediaControlsVolumeSliderView", Nil}, {"MRUContinuousSliderView", Nil}, {"MRUVolumeSlider", Nil},
+        {"C18EditBorderView", Nil}, {"C18BackgroundHolder", Nil}, {"C18ScaledHostView", Nil},
+        {"C18ResizeHandle", Nil}
+    };
+    Class c = Nil;
+    for (NSUInteger i = 0; i < sizeof(cache)/sizeof(*cache); i++) {
+        if (cache[i].name == name || !strcmp(cache[i].name, name)) {
+            c = cache[i].cls;
+            if (!c) { c = objc_getClass(name); if (c) cache[i].cls = c; }
+            return c && [view isKindOfClass:c];
+        }
+    }
+    c = objc_getClass(name);
     return c && [view isKindOfClass:c];
 }
 static id C18GlassIvar(id object, const char *name) {
@@ -89,9 +111,13 @@ static BOOL C18GlassGeometryAnimation(CAAnimation *animation) {
     }
     if (![animation isKindOfClass:CAPropertyAnimation.class]) return NO;
     NSString *key=((CAPropertyAnimation *)animation).keyPath;
-    for (NSString *prefix in @[@"bounds",@"position",@"anchorPoint",@"transform",@"sublayerTransform",@"cornerRadius"])
-        if ([key isEqual:prefix] || [key hasPrefix:[prefix stringByAppendingString:@"."]]) return YES;
-    return NO;
+    if (!key.length) return NO;
+    return [key isEqualToString:@"bounds"] || [key hasPrefix:@"bounds."] ||
+           [key isEqualToString:@"position"] || [key hasPrefix:@"position."] ||
+           [key isEqualToString:@"anchorPoint"] || [key hasPrefix:@"anchorPoint."] ||
+           [key isEqualToString:@"transform"] || [key hasPrefix:@"transform."] ||
+           [key isEqualToString:@"sublayerTransform"] || [key hasPrefix:@"sublayerTransform."] ||
+           [key isEqualToString:@"cornerRadius"] || [key hasPrefix:@"cornerRadius."];
 }
 // Native expansion animates the rotor/content/ScaledHost, not necessarily
 // the material itself. A leaf-only test can stop before an ancestor starts.
@@ -137,10 +163,15 @@ static BOOL C18SliderObservedAnchor(UIView *anchor);
 static BOOL C18MediaAlign(C18GlassBinding *binding);
 static void C18PillApplyConnectivityRadius(UIView *view);
 static void C18PillApplyNowPlayingRadius(UIView *view);
+static BOOL C18PillViewIsExpanded(id view);
 static BOOL C18PillSliderShouldBeCapsule(UIView *slider);
 static CGFloat C18PillSliderCapsuleRadius(UIView *slider, CGRect bounds, CGFloat nativeRadius);
 static void C18PillSyncSliderView(UIView *slider);
+static void C18PillSyncSliders(UIView *owner);
 static void C18PillUpdateSliderFillMask(UIView *slider, BOOL usePresentation);
+static void C18ClockWatchAdd(CALayer *layer);
+static void C18ClockWatchRemove(CALayer *layer);
+static void C18ClockWatchRemovePtr(uintptr_t ptr);
 static BOOL C18FillMaskHasLayerHook(CALayer *layer);
 static void C18FillMaskLayerChanged(CALayer *layer);
 static void C18FillMaskLayerAdded(CALayer *layer, CAAnimation *animation, NSString *key);
@@ -419,7 +450,8 @@ static BOOL C18GlassSliderMaterial(UIView *view) {
 }
 static BOOL C18GlassSliderView(id view) {
     return C18GlassIs(view,"CCUIBaseSliderView") || C18GlassIs(view,"CCUIContinuousSliderView") ||
-        C18GlassIs(view,"CCUISteppedSliderView") || C18GlassIs(view,"MediaControlsVolumeSliderView");
+        C18GlassIs(view,"CCUISteppedSliderView") || C18GlassIs(view,"MediaControlsVolumeSliderView") ||
+        C18GlassIs(view,"MRUVolumeSlider");
 }
 static CGFloat C18GlassNativeRadius(UIView *view) {
     if (view.layer.cornerRadius>0) return view.layer.cornerRadius;
@@ -527,6 +559,7 @@ static void C18GlassWalk(UIView *view, UIView *scope, BOOL slider,
             C18GlassCoveringSurface(background,view)) {
             C18GlassBind(background,scope,YES,NO,background.layer.cornerRadius,seen);
         }
+        if (C18GlassIs(view,"CCUISteppedSliderView")) C18PillSyncSliderView(view);
     }
     for (UIView *child in [view.subviews copy]) {
         if (child==skipLeaf) continue;
@@ -709,14 +742,19 @@ static void C18GlassQueueRefresh(void) {
     }
 static IMP c18Original0;
 static void c18Layout0(UIView *view,SEL cmd) {
-    // Hand native layout its own coordinates; never compound the correction.
-    [CATransaction begin]; [CATransaction setDisableActions:YES];
-    C18GlassRestoreEditHandle(view);
-    [CATransaction commit];
+    BOOL editActive=c18EditHandlePositions.count>0 || C18FiveBool(view,sel_registerName("isEditing"));
+    if (editActive) {
+        // Hand native layout its own coordinates; never compound the correction.
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        C18GlassRestoreEditHandle(view);
+        [CATransaction commit];
+    }
     if (c18Original0) ((void(*)(id,SEL))c18Original0)(view,cmd);
-    [CATransaction begin]; [CATransaction setDisableActions:YES];
-    C18GlassAlignEditHandle(view);
-    [CATransaction commit];
+    if (editActive) {
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        C18GlassAlignEditHandle(view);
+        [CATransaction commit];
+    }
     C18GlassQueueRefresh();
 }
 static IMP c18Original1;
@@ -725,7 +763,12 @@ static void c18Layout1(id view, SEL cmd) {
     C18PillApplyConnectivityRadius(view);
     C18GlassQueueRefresh();
 }
-C18_GLASS_LAYOUT(3)
+static IMP c18Original3;
+static void c18Layout3(id view, SEL cmd) {
+    if (c18Original3) ((void(*)(id,SEL))c18Original3)(view,cmd);
+    if (C18PillViewIsExpanded(view)) C18PillSyncSliders(view);
+    C18GlassQueueRefresh();
+}
 static IMP c18Original2;
 static void c18Layout2(id view,SEL cmd) {
     if (c18Original2) ((void(*)(id,SEL))c18Original2)(view,cmd);

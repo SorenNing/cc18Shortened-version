@@ -147,6 +147,7 @@ static BOOL C18RenderEdges(C18GlassRequest *request, C18GlassRaster *raster) {
     C18EdgeColumn *columns = s.edgeWidth <= (64 * 1024) / sizeof(C18EdgeColumn)
                           ? calloc(s.edgeWidth, sizeof(C18EdgeColumn)) : NULL;
     const double clampedR = C18GlassClamp(r, 0.0, fmin(halfW, halfH));
+    const BOOL exactMirrorX = columns != NULL && (2.0 * cx == (double)s.edgeWidth);
     if (columns) {
         for (size_t x = 0; x < s.edgeWidth; ++x)
             columns[x].qx = fabs(x + 0.5 - cx) - (halfW - clampedR);
@@ -163,6 +164,13 @@ static BOOL C18RenderEdges(C18GlassRequest *request, C18GlassRaster *raster) {
                 pixel = columns[x].pixel;
             } else if (axis == 2 && rowReady) {
                 pixel = rowPixel;
+            } else if (exactMirrorX && s.edgeWidth - 1 - x < x) {
+                const size_t mx = s.edgeWidth - 1 - x;
+                const size_t mi = (y * s.edgeWidth + mx) * 4;
+                pixel.shade = shade[mi + 3];
+                pixel.glow = glow[mi + 3];
+                if (axis == 1) { columns[x].pixel = pixel; columns[x].ready = 1; }
+                if (axis == 2) { rowPixel = pixel; rowReady = YES; }
             } else {
                 pixel = C18EvaluateEdge(C18GlassRoundedRectSDF(x + 0.5 - cx,
                                          y + 0.5 - cy, halfW, halfH, r), s.dark);
@@ -195,12 +203,20 @@ static BOOL C18RenderShadow(C18GlassRequest *request, C18GlassRaster *raster) {
     float *horizontal = calloc(rows * width, sizeof(float));
     uint8_t *bytes = calloc(width * height, 4);
     if (!horizontal || !bytes) { free(horizontal); free(bytes); return NO; }
+    enum { C18ShadowStackMax = 2048 };
+    double rowDy[C18ShadowStackMax];
+    uint8_t rowValid[C18ShadowStackMax];
+    const BOOL canTrackSym = rows <= C18ShadowStackMax;
     size_t firstFlat = rows, lastFlat = rows;
     for (size_t row = 0; row < rows; ++row) {
         if (C18Cancelled(request)) { free(horizontal); free(bytes); return NO; }
         const double py = row + 0.5;
-        if (py >= shapeH) continue;
+        if (py >= shapeH) {
+            if (canTrackSym) rowValid[row] = 0;
+            continue;
+        }
         const double dy = fmax(fabs(py - shapeH / 2) - (shapeH / 2 - r), 0);
+        if (canTrackSym) { rowDy[row] = dy; rowValid[row] = 1; }
         if (dy == 0.0) {
             lastFlat = row;
             if (firstFlat != rows) {
@@ -210,6 +226,13 @@ static BOOL C18RenderShadow(C18GlassRequest *request, C18GlassRaster *raster) {
                 continue;
             }
             firstFlat = row;
+        } else if (canTrackSym && row >= rows / 2) {
+            const size_t mirror = rows - 1 - row;
+            if (mirror < row && rowValid[mirror] && rowDy[mirror] == dy) {
+                __builtin_memcpy(horizontal + row * width, horizontal + mirror * width,
+                       width * sizeof(float));
+                continue;
+            }
         }
         const double half = sqrt(fmax(r * r - dy * dy, 0));
         const double start = left + r - half;
@@ -231,6 +254,8 @@ static BOOL C18RenderShadow(C18GlassRequest *request, C18GlassRaster *raster) {
         const double t = (k - fraction) / sigma;
         weights[k + reach] = exp(-0.5 * t * t) / (sigma * sqrt(2 * acos(-1.0)));
     }
+    double acc[C18ShadowStackMax];
+    const BOOL useRowAcc = width <= C18ShadowStackMax;
     size_t flatOutput = height;
     for (size_t y = 0; y < height; ++y) {
         if (C18Cancelled(request)) { free(horizontal); free(bytes); return NO; }
@@ -244,15 +269,29 @@ static BOOL C18RenderShadow(C18GlassRequest *request, C18GlassRaster *raster) {
             continue;
         }
         if (flat) flatOutput = y;
-        for (size_t x = 0; x < width; ++x) {
-            double coverage = 0;
-            for (int k = -reach; k <= reach; ++k) {
-                const int row = middle - k;
-                if (row >= 0 && row < (int)rows)
-                    coverage += horizontal[(size_t)row * width + x] * weights[k + reach];
+        const int kMin = middle - (int)rows + 1 > -reach ? middle - (int)rows + 1 : -reach;
+        const int kMax = middle < reach ? middle : reach;
+        if (kMin > kMax) continue;
+        if (useRowAcc) {
+            __builtin_memset(acc, 0, width * sizeof(double));
+            for (int k = kMin; k <= kMax; ++k) {
+                const float *src = horizontal + (size_t)(middle - k) * width;
+                const double w = weights[k + reach];
+                for (size_t x = 0; x < width; ++x) acc[x] += src[x] * w;
             }
-            bytes[(y * width + x) * 4 + 3] = (uint8_t)
-                       (C18GlassClamp(coverage * (0.012 * 1.50), 0, 1) * 255 + 0.5);
+            uint8_t *dst = bytes + y * width * 4;
+            for (size_t x = 0; x < width; ++x)
+                dst[x * 4 + 3] = (uint8_t)(C18GlassClamp(acc[x] * (0.012 * 1.50), 0, 1) * 255 + 0.5);
+        } else {
+            for (size_t x = 0; x < width; ++x) {
+                double coverage = 0;
+                for (int k = kMin; k <= kMax; ++k) {
+                    const int row = middle - k;
+                    coverage += horizontal[(size_t)row * width + x] * weights[k + reach];
+                }
+                bytes[(y * width + x) * 4 + 3] = (uint8_t)
+                           (C18GlassClamp(coverage * (0.012 * 1.50), 0, 1) * 255 + 0.5);
+            }
         }
     }
     free(horizontal);
@@ -370,6 +409,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     C18GlassRequest *_activeRequest;
     C18GlassRaster *_installedRaster;
     C18GlassSpec _desiredSpec, _installedSpec;
+    CGRect _installedBounds;
     NSString *_desiredKey, *_installedKey, *_attemptedKey;
     NSMutableSet<NSString *> *_nativeClockKeys;
     NSHashTable<CALayer *> *_nativeClockSublayers;
@@ -593,6 +633,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     _installedRaster = nil;
     _installedKey = nil;
     _installedSpec = (C18GlassSpec){0};
+    _installedBounds = CGRectNull;
 }
 
 - (void)c18RefreshGeometry {
@@ -613,6 +654,17 @@ static NSString *C18SpecKey(C18GlassSpec s) {
         return;
     }
     spec.continuous = NO;
+    // Fast steady-state return: avoid NSString formatting, CATransaction, and
+    // redundant CALayer writes when exact geometry, scale and theme match.
+    if (_installedRaster && !_installedCompact && _ready &&
+        CGRectEqualToRect(self.bounds, _installedBounds) &&
+        _installedSpec.width == spec.width && _installedSpec.height == spec.height &&
+        _installedSpec.radius == spec.radius && _installedSpec.scale == spec.scale &&
+        _installedSpec.shadowScale == spec.shadowScale && _installedSpec.dark == spec.dark &&
+        _material.superview == self && !_material.hidden && !_shadeLayer.hidden &&
+        !_activeRequest) {
+        return;
+    }
     NSString *key = C18SpecKey(spec);
     _desiredSpec = spec;
     if (![_desiredKey isEqualToString:key]) {
@@ -671,12 +723,14 @@ static NSString *C18SpecKey(C18GlassSpec s) {
 
 - (void)c18LayoutTints:(CGRect)body radius:(CGFloat)radius {
     C18LayoutGaussianBackdrop(_gaussianLayer,body,radius);
-    for (CALayer *layer in @[_neutralTintLayer,_warmTintLayer]) {
-        layer.frame=body;
-        layer.cornerRadius=radius;
-        layer.cornerCurve=kCACornerCurveCircular;
-        layer.masksToBounds=YES;
-        layer.hidden=NO;
+    CALayer *tints[2]={_neutralTintLayer,_warmTintLayer};
+    for (NSUInteger i=0;i<2;i++) {
+        CALayer *layer=tints[i];
+        if (!CGRectEqualToRect(layer.frame,body)) layer.frame=body;
+        if (layer.cornerRadius!=radius) layer.cornerRadius=radius;
+        if (layer.cornerCurve!=kCACornerCurveCircular) layer.cornerCurve=kCACornerCurveCircular;
+        if (!layer.masksToBounds) layer.masksToBounds=YES;
+        if (layer.hidden) layer.hidden=NO;
     }
 }
 
@@ -850,6 +904,7 @@ static NSString *C18SpecKey(C18GlassSpec s) {
     _installedCompact = NO;
     _installedKey = key;
     _installedSpec = s;
+    _installedBounds = self.bounds;
     /* Full-layer atomic installation precedes the observable readiness event.
      * This means configured, not a promise about compositor presentation time. */
     [self c18SetReady:YES];

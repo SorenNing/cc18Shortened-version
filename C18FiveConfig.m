@@ -92,7 +92,17 @@ id C18FiveGet(id object, NSString *key) {
 id C18FiveObject(id object, SEL sel) {
     if (!object) return nil;
     Method method=class_getInstanceMethod(object_getClass(object),sel);
-    if (!C18HookSignatureMatches(method,"@",@[]) && !C18HookSignatureMatches(method,"#",@[])) return nil;
+    if (!method || method_getNumberOfArguments(method)!=2) return nil;
+    char ret[64]; ret[sizeof(ret)-2]='\0';
+    method_getReturnType(method,ret,sizeof(ret));
+    BOOL retOK=ret[sizeof(ret)-2]=='\0'
+        ? (C18HookTypeMatches(ret,"@") || C18HookTypeMatches(ret,"#"))
+        : (C18HookSignatureMatches(method,"@",@[]) || C18HookSignatureMatches(method,"#",@[]));
+    if (!retOK) return nil;
+    char arg0[32], arg1[32];
+    method_getArgumentType(method,0,arg0,sizeof(arg0));
+    method_getArgumentType(method,1,arg1,sizeof(arg1));
+    if (!C18HookTypeMatches(arg0,"@") || !C18HookTypeMatches(arg1,":")) return nil;
     return ((id(*)(id,SEL))objc_msgSend)(object,sel);
 }
 BOOL C18FiveBool(id object, SEL sel) {
