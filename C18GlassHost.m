@@ -3,6 +3,7 @@
 #import "C18GlassMath.h"
 #import "C18SliderGeometry.h"
 #import "C18SliderAnimation.h"
+#import "C18FillMaskAnimation.h"
 #import "C18HookRuntime.h"
 #import "C18Five.h"
 #import <QuartzCore/QuartzCore.h>
@@ -138,6 +139,11 @@ static void C18PillApplyConnectivityRadius(UIView *view);
 static void C18PillApplyNowPlayingRadius(UIView *view);
 static void C18PillSyncSliderView(UIView *slider);
 static void C18PillUpdateSliderFillMask(UIView *slider, BOOL usePresentation);
+static BOOL C18FillMaskHasLayerHook(CALayer *layer);
+static void C18FillMaskLayerChanged(CALayer *layer);
+static void C18FillMaskLayerAdded(CALayer *layer, CAAnimation *animation, NSString *key);
+static void C18FillMaskLayerRemoved(CALayer *layer, NSString *key, BOOL all);
+static BOOL C18FillMaskNeedsPresentation(UIView *slider);
 static void C18GlassRestoreMask(C18GlassBinding *b) {
     if (b.ownsMask && b.blank && b.anchor.layer.mask==b.blank)
         b.anchor.layer.mask=b.originalMask;

@@ -225,19 +225,22 @@ static void C18SliderClockAddHook(CALayer *self,SEL cmd,CAAnimation *animation,N
     // Give a discovered source ONE explicit outer transaction, even when
     // UIKit calls addAnimation outside a surrounding UIView animation block.
     // Unrelated CALayers keep their exact original transaction behavior.
-    BOOL coupled=C18SliderClockForLayer(self)!=nil && NSThread.isMainThread;
+    BOOL coupled=(C18SliderClockForLayer(self)!=nil || C18FillMaskHasLayerHook(self)) && NSThread.isMainThread;
     if (coupled) [CATransaction begin];
     if (c18ClockAddOriginal) ((void(*)(id,SEL,id,id))c18ClockAddOriginal)(self,cmd,animation,key);
     C18SliderClockAdded(self,animation,key);
+    C18FillMaskLayerAdded(self,animation,key);
     if (coupled) [CATransaction commit];
 }
 static void C18SliderClockRemoveHook(CALayer *self,SEL cmd,NSString *key) {
     if (c18ClockRemoveOriginal) ((void(*)(id,SEL,id))c18ClockRemoveOriginal)(self,cmd,key);
     C18SliderClockRemoved(self,key,NO);
+    C18FillMaskLayerRemoved(self,key,NO);
 }
 static void C18SliderClockRemoveAllHook(CALayer *self,SEL cmd) {
     if (c18ClockRemoveAllOriginal) ((void(*)(id,SEL))c18ClockRemoveAllOriginal)(self,cmd);
     C18SliderClockRemoved(self,nil,YES);
+    C18FillMaskLayerRemoved(self,nil,YES);
 }
 static IMP c18ClockBoundsOriginal,c18ClockPositionOriginal,c18ClockAnchorOriginal;
 static IMP c18ClockTransformOriginal,c18ClockSublayerOriginal,c18ClockRadiusOriginal;
@@ -246,6 +249,7 @@ static IMP c18ClockSpeedOriginal,c18ClockOffsetOriginal,c18ClockBeginOriginal;
 static void NAME(CALayer *self,SEL cmd,TYPE value) { \
     if (ORIG) ((void(*)(id,SEL,TYPE))ORIG)(self,cmd,value); \
     C18SliderClockSourceChanged(self); \
+    C18FillMaskLayerChanged(self); \
 }
 C18_CLOCK_SETTER(C18SliderClockBounds,CGRect,c18ClockBoundsOriginal)
 C18_CLOCK_SETTER(C18SliderClockPosition,CGPoint,c18ClockPositionOriginal)

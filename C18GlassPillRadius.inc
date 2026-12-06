@@ -224,9 +224,29 @@ static BOOL C18PillSliderShouldBeCapsule(UIView *slider) {
 }
 
 static char c18PillFillMaskKey;
-// Must match C18BodyInset in C18GlassView.m (2/3 pt = 2 px @3x) so the white fill
-// sits flush inside the glass body circular contour without spilling onto the rim.
-static const CGFloat C18PillBodyInset = 2.0 / 3.0;
+static char c18FillMaskLayerStatesKey;
+
+@interface C18FillMaskState : NSObject
+@property(nonatomic,strong) CALayer *maskLayer;
+@property(nonatomic,weak) UIView *slider;
+@property(nonatomic,weak) UIView *fill;
+@property(nonatomic,weak) CALayer *fillLayer;
+@property(nonatomic,weak) CALayer *anchorLayer;
+@property(nonatomic,weak) CALayer *parentLayer;
+@property(nonatomic,weak) CALayer *activeRefLayer;
+@property(nonatomic) C18FillMaskRole activeRole;
+@property(nonatomic,strong) NSMutableDictionary<NSString *, NSArray<NSString *> *> *fillKeys;
+@property(nonatomic,strong) NSMutableDictionary<NSString *, NSArray<NSString *> *> *refKeys;
+@property(nonatomic,strong) NSMutableDictionary<NSString *, NSDictionary *> *fillBaselines;
+@property(nonatomic,strong) NSMutableDictionary<NSString *, NSDictionary *> *refBaselines;
+@property(nonatomic,strong) NSMutableSet<NSString *> *blockedFillKeys;
+@property(nonatomic,strong) NSMutableSet<NSString *> *blockedRefKeys;
+@property(nonatomic) BOOL blockedUnnamedFill;
+@property(nonatomic) BOOL blockedUnnamedRef;
+@property(nonatomic) BOOL writing;
+@end
+@implementation C18FillMaskState
+@end
 
 static UIView *C18PillSliderFillView(UIView *slider) {
     if (!slider) return nil;
@@ -235,9 +255,6 @@ static UIView *C18PillSliderFillView(UIView *slider) {
     return [fill isKindOfClass:UIView.class] ? fill : nil;
 }
 
-// Prefer the actual track background/anchor view (which C18GlassView mirrors) over
-// slider.bounds so elastic overscroll stretches (pulling past 100% / 0%) move the
-// white fill mask in exact lockstep with the glass capsule.
 static UIView *C18PillSliderReferenceView(UIView *slider) {
     if (!slider) return nil;
     C18SliderSelection *selection = objc_getAssociatedObject(slider, &c18SliderSelectionKey);
@@ -250,78 +267,424 @@ static UIView *C18PillSliderReferenceView(UIView *slider) {
     return slider;
 }
 
+static void C18FillMaskRegisterLayer(CALayer *layer, C18FillMaskState *state) {
+    if (!layer || !state) return;
+    NSHashTable<C18FillMaskState *> *table = objc_getAssociatedObject(layer, &c18FillMaskLayerStatesKey);
+    if (!table) {
+        table = [NSHashTable weakObjectsHashTable];
+        objc_setAssociatedObject(layer, &c18FillMaskLayerStatesKey, table, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [table addObject:state];
+}
+
+static void C18FillMaskUnregisterLayer(CALayer *layer, C18FillMaskState *state) {
+    if (!layer || !state) return;
+    NSHashTable<C18FillMaskState *> *table = objc_getAssociatedObject(layer, &c18FillMaskLayerStatesKey);
+    [table removeObject:state];
+}
+
+static void C18FillMaskRemoveMappedKey(CALayer *mask,
+                                       NSMutableDictionary<NSString *, NSArray<NSString *> *> *dict,
+                                       NSMutableDictionary<NSString *, NSDictionary *> *baselines,
+                                       NSString *key) {
+    if (!key.length) return;
+    NSArray<NSString *> *installed = dict[key];
+    for (NSString *mk in installed) [mask removeAnimationForKey:mk];
+    [dict removeObjectForKey:key];
+    [baselines removeObjectForKey:key];
+}
+
+static void C18FillMaskRemoveAllMapped(CALayer *mask,
+                                       NSMutableDictionary<NSString *, NSArray<NSString *> *> *dict,
+                                       NSMutableDictionary<NSString *, NSDictionary *> *baselines) {
+    for (NSArray<NSString *> *installed in dict.allValues) {
+        for (NSString *mk in installed) [mask removeAnimationForKey:mk];
+    }
+    [dict removeAllObjects];
+    [baselines removeAllObjects];
+}
+
+static void C18FillMaskCaptureBaseline(CAAnimation *anim, CALayer *source, NSMutableDictionary *out) {
+    if ([anim isKindOfClass:CAAnimationGroup.class]) {
+        for (CAAnimation *child in ((CAAnimationGroup *)anim).animations)
+            C18FillMaskCaptureBaseline(child, source, out);
+    } else if ([anim isKindOfClass:CAPropertyAnimation.class]) {
+        CAPropertyAnimation *p = (CAPropertyAnimation *)anim;
+        if (!p.additive && C18FillAnimDims(p.keyPath)) {
+            id val = [source valueForKeyPath:p.keyPath];
+            if (val) out[p.keyPath] = val;
+        }
+    }
+}
+
+static BOOL C18FillMaskBaselineDrifted(CALayer *source, NSDictionary *base) {
+    for (NSString *path in base) {
+        id cur = [source valueForKeyPath:path];
+        id exp = base[path];
+        if (cur == exp) continue;
+        NSUInteger dims = C18FillAnimDims(path);
+        CGFloat va[4] = {0}, vb[4] = {0};
+        if (dims && C18FillAnimRead(cur, path, va) && C18FillAnimRead(exp, path, vb)) {
+            for (NSUInteger i = 0; i < dims; i++) if (fabs(va[i] - vb[i]) > 1e-4) return YES;
+        } else if (![cur isEqual:exp]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static BOOL C18FillMaskClockCompatible(CALayer *refLayer, CALayer *fillLayer) {
+    if (!c18SliderNativeClockAvailable || !refLayer || !fillLayer) return NO;
+    if (!CATransform3DIsIdentity(refLayer.transform) || !CATransform3DIsIdentity(fillLayer.transform)) return NO;
+    if (!CATransform3DIsIdentity(refLayer.sublayerTransform) || !CATransform3DIsIdentity(fillLayer.sublayerTransform)) return NO;
+    return fabs(refLayer.speed - fillLayer.speed) <= 1e-6 &&
+           fabs(refLayer.timeOffset - fillLayer.timeOffset) <= 1e-6 &&
+           fabs(refLayer.beginTime - fillLayer.beginTime) <= 1e-6;
+}
+
+static void C18FillMaskPruneStateKeys(C18FillMaskState *state) {
+    if (!state) return;
+    NSSet<NSString *> *fCur = [NSSet setWithArray:state.fillLayer.animationKeys ?: @[]];
+    for (NSString *k in state.blockedFillKeys.allObjects)
+        if (![fCur containsObject:k]) [state.blockedFillKeys removeObject:k];
+    for (NSString *k in state.fillKeys.allKeys)
+        if (![fCur containsObject:k])
+            C18FillMaskRemoveMappedKey(state.maskLayer, state.fillKeys, state.fillBaselines, k);
+    if (!C18SliderClockHasGeometry(state.fillLayer)) state.blockedUnnamedFill = NO;
+
+    NSSet<NSString *> *rCur = [NSSet setWithArray:state.activeRefLayer.animationKeys ?: @[]];
+    for (NSString *k in state.blockedRefKeys.allObjects)
+        if (![rCur containsObject:k]) [state.blockedRefKeys removeObject:k];
+    for (NSString *k in state.refKeys.allKeys)
+        if (![rCur containsObject:k])
+            C18FillMaskRemoveMappedKey(state.maskLayer, state.refKeys, state.refBaselines, k);
+    if (!C18SliderClockHasGeometry(state.activeRefLayer)) state.blockedUnnamedRef = NO;
+}
+
+static BOOL C18FillMaskResolveRef(C18FillMaskState *state) {
+    if (!state || !state.slider || !state.fill || !state.fillLayer) return NO;
+    UIView *anchorView = C18PillSliderReferenceView(state.slider);
+    CALayer *anchorLayer = (anchorView && anchorView != state.slider) ? anchorView.layer : nil;
+    CALayer *parentLayer = state.fill.superview.layer;
+    if (anchorLayer != state.anchorLayer) {
+        if (state.anchorLayer && state.anchorLayer != state.fillLayer && state.anchorLayer != state.parentLayer)
+            C18FillMaskUnregisterLayer(state.anchorLayer, state);
+        state.anchorLayer = anchorLayer;
+        if (anchorLayer) C18FillMaskRegisterLayer(anchorLayer, state);
+    }
+    if (parentLayer != state.parentLayer) {
+        if (state.parentLayer && state.parentLayer != state.fillLayer && state.parentLayer != state.anchorLayer)
+            C18FillMaskUnregisterLayer(state.parentLayer, state);
+        state.parentLayer = parentLayer;
+        if (parentLayer) C18FillMaskRegisterLayer(parentLayer, state);
+    }
+
+    CALayer *targetRef = nil;
+    C18FillMaskRole targetRole = C18FillMaskRoleSibling;
+    if (anchorLayer && anchorLayer.superlayer == state.fillLayer.superlayer) {
+        targetRef = anchorLayer;
+        targetRole = C18FillMaskRoleSibling;
+    } else if (parentLayer && parentLayer == state.fillLayer.superlayer) {
+        targetRef = parentLayer;
+        targetRole = C18FillMaskRoleParent;
+    } else if (anchorLayer && C18FillMaskLayerRoot(anchorLayer) == C18FillMaskLayerRoot(state.fillLayer)) {
+        targetRef = anchorLayer;
+        targetRole = C18FillMaskRoleSibling;
+    } else {
+        return NO;
+    }
+
+    if (targetRef != state.activeRefLayer || targetRole != state.activeRole) {
+        C18FillMaskRemoveAllMapped(state.maskLayer, state.refKeys, state.refBaselines);
+        [state.blockedRefKeys removeAllObjects];
+        state.blockedUnnamedRef = NO;
+        state.activeRefLayer = targetRef;
+        state.activeRole = targetRole;
+        for (NSString *k in targetRef.animationKeys) {
+            if (C18GlassGeometryAnimation([targetRef animationForKey:k])) {
+                [state.blockedRefKeys addObject:k];
+            }
+        }
+    }
+    return state.activeRefLayer != nil;
+}
+
+static BOOL C18FillMaskStateNeedsFallback(C18FillMaskState *state) {
+    if (!state || !state.fillLayer || !state.activeRefLayer) return NO;
+    C18FillMaskPruneStateKeys(state);
+    if (state.blockedFillKeys.count || state.blockedRefKeys.count ||
+        state.blockedUnnamedFill || state.blockedUnnamedRef) return YES;
+    BOOL hasActive = C18SliderClockHasGeometry(state.fillLayer) || C18SliderClockHasGeometry(state.activeRefLayer);
+    if (hasActive && !C18FillMaskClockCompatible(state.activeRefLayer, state.fillLayer)) return YES;
+    for (NSString *k in state.fillKeys) {
+        NSDictionary *base = state.fillBaselines[k];
+        if (base.count && C18FillMaskBaselineDrifted(state.fillLayer, base)) return YES;
+    }
+    for (NSString *k in state.refKeys) {
+        NSDictionary *base = state.refBaselines[k];
+        if (base.count && C18FillMaskBaselineDrifted(state.activeRefLayer, base)) return YES;
+    }
+    // Check if an unmirrored geometry animation slipped onto either layer.
+    for (NSString *k in state.fillLayer.animationKeys) {
+        CAAnimation *a = [state.fillLayer animationForKey:k];
+        if (!state.fillKeys[k] && C18GlassGeometryAnimation(a)) {
+            BOOL ok = YES;
+            NSArray *m = C18FillMaskMapAnimation(a, state.fillLayer, YES, state.activeRole, &ok);
+            if (!ok || m.count) return YES;
+        }
+    }
+    for (NSString *k in state.activeRefLayer.animationKeys) {
+        CAAnimation *a = [state.activeRefLayer animationForKey:k];
+        if (!state.refKeys[k] && C18GlassGeometryAnimation(a)) {
+            BOOL ok = YES;
+            NSArray *m = C18FillMaskMapAnimation(a, state.activeRefLayer, NO, state.activeRole, &ok);
+            if (!ok || m.count) return YES;
+        }
+    }
+    return NO;
+}
+
+static void C18FillMaskApplyMaskModel(C18FillMaskState *state, BOOL usePresentation) {
+    if (!state || state.writing || !state.fill || !state.fillLayer || !state.activeRefLayer) return;
+    state.writing = YES;
+    [UIView performWithoutAnimation:^{
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        if (usePresentation) {
+            C18FillMaskRemoveAllMapped(state.maskLayer, state.fillKeys, state.fillBaselines);
+            C18FillMaskRemoveAllMapped(state.maskLayer, state.refKeys, state.refBaselines);
+        }
+        if (C18FillMaskSyncGeometry(state.maskLayer, state.activeRefLayer, state.fillLayer,
+                                    state.activeRole, usePresentation)) {
+            if (state.fillLayer.cornerRadius != 0) state.fillLayer.cornerRadius = 0;
+            if (!state.fillLayer.mask || state.fillLayer.mask == state.maskLayer)
+                state.fillLayer.mask = state.maskLayer;
+        }
+        [CATransaction commit];
+    }];
+    state.writing = NO;
+}
+
+static C18FillMaskState *C18FillMaskEnsureState(UIView *slider) {
+    if (!NSThread.isMainThread || !slider) return nil;
+    if (!C18GlassSliderView(slider) && !C18GlassIs(slider, "MRUContinuousSliderView")) return nil;
+    if (!C18PillSliderShouldBeCapsule(slider)) return nil;
+    UIView *fill = C18PillSliderFillView(slider);
+    if (!fill) return nil;
+
+    C18FillMaskState *state = objc_getAssociatedObject(fill, &c18PillFillMaskKey);
+    if (!state) {
+        state = [C18FillMaskState new];
+        CALayer *mask = [CALayer layer];
+        mask.backgroundColor = UIColor.blackColor.CGColor;
+        mask.cornerCurve = kCACornerCurveCircular;
+        mask.anchorPoint = CGPointMake(0.5, 0.5);
+        mask.actions = @{
+            @"bounds": NSNull.null,
+            @"position": NSNull.null,
+            @"cornerRadius": NSNull.null,
+            @"anchorPoint": NSNull.null,
+            @"transform": NSNull.null,
+        };
+        state.maskLayer = mask;
+        state.slider = slider;
+        state.fill = fill;
+        state.fillLayer = fill.layer;
+        state.fillKeys = [NSMutableDictionary dictionary];
+        state.refKeys = [NSMutableDictionary dictionary];
+        state.fillBaselines = [NSMutableDictionary dictionary];
+        state.refBaselines = [NSMutableDictionary dictionary];
+        state.blockedFillKeys = [NSMutableSet set];
+        state.blockedRefKeys = [NSMutableSet set];
+        objc_setAssociatedObject(fill, &c18PillFillMaskKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        C18FillMaskRegisterLayer(fill.layer, state);
+        for (NSString *k in fill.layer.animationKeys) {
+            if (C18GlassGeometryAnimation([fill.layer animationForKey:k])) {
+                [state.blockedFillKeys addObject:k];
+            }
+        }
+    } else {
+        state.slider = slider;
+        state.fill = fill;
+        if (state.fillLayer != fill.layer) {
+            C18FillMaskUnregisterLayer(state.fillLayer, state);
+            state.fillLayer = fill.layer;
+            C18FillMaskRegisterLayer(fill.layer, state);
+        }
+    }
+    if (!C18FillMaskResolveRef(state)) return nil;
+    return state;
+}
+
+static BOOL C18FillMaskHasLayerHook(CALayer *layer) {
+    if (!layer) return NO;
+    NSHashTable<C18FillMaskState *> *table = objc_getAssociatedObject(layer, &c18FillMaskLayerStatesKey);
+    return table.count > 0;
+}
+
+static void C18FillMaskLayerChanged(CALayer *layer) {
+    if (!layer || !NSThread.isMainThread) return;
+    NSHashTable<C18FillMaskState *> *table = objc_getAssociatedObject(layer, &c18FillMaskLayerStatesKey);
+    if (!table.count) return;
+    for (C18FillMaskState *state in table.allObjects) {
+        if (!state || state.writing || !state.slider || !state.fill) continue;
+        if (!C18FillMaskResolveRef(state)) continue;
+        if (layer != state.fillLayer && layer != state.activeRefLayer) continue;
+        // During a UIKit animation block, setPosition:/setBounds: fires BEFORE
+        // addAnimation:forKey:. Keep existing mirrored animations intact unless
+        // an unsupported/pre-existing blocked key already forced fallback.
+        BOOL blocked = state.blockedFillKeys.count || state.blockedRefKeys.count ||
+                       state.blockedUnnamedFill || state.blockedUnnamedRef;
+        C18FillMaskApplyMaskModel(state, blocked);
+    }
+}
+
+static void C18FillMaskLayerAdded(CALayer *layer, CAAnimation *animation, NSString *key) {
+    if (!layer || !animation || !NSThread.isMainThread || !C18SliderAnimationHasGeometry(animation)) return;
+    NSHashTable<C18FillMaskState *> *table = objc_getAssociatedObject(layer, &c18FillMaskLayerStatesKey);
+    if (!table.count) return;
+    for (C18FillMaskState *state in table.allObjects) {
+        if (!state || state.writing || !state.slider || !state.fill) continue;
+        if (!C18FillMaskResolveRef(state)) continue;
+        BOOL isFill = (layer == state.fillLayer);
+        BOOL isRef = (layer == state.activeRefLayer);
+        if (!isFill && !isRef) continue;
+
+        NSMutableDictionary<NSString *, NSArray<NSString *> *> *keyDict = isFill ? state.fillKeys : state.refKeys;
+        NSMutableDictionary<NSString *, NSDictionary *> *baseDict = isFill ? state.fillBaselines : state.refBaselines;
+        NSMutableSet<NSString *> *blocked = isFill ? state.blockedFillKeys : state.blockedRefKeys;
+
+        BOOL supported = C18FillMaskClockCompatible(state.activeRefLayer, state.fillLayer) && key.length > 0;
+        NSArray<CAAnimation *> *mapped = supported
+            ? C18FillMaskMapAnimation(animation, layer, isFill, state.activeRole, &supported)
+            : @[];
+
+        state.writing = YES;
+        [UIView performWithoutAnimation:^{
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            C18FillMaskSyncGeometry(state.maskLayer, state.activeRefLayer, state.fillLayer,
+                                    state.activeRole, NO);
+            if (state.fillLayer.cornerRadius != 0) state.fillLayer.cornerRadius = 0;
+            if (!state.fillLayer.mask || state.fillLayer.mask == state.maskLayer)
+                state.fillLayer.mask = state.maskLayer;
+            if (supported) {
+                C18FillMaskRemoveMappedKey(state.maskLayer, keyDict, baseDict, key);
+                if (mapped.count) {
+                    NSString *prefix = isFill ? @"c18.fm.f." : @"c18.fm.r.";
+                    NSMutableArray<NSString *> *installed = [NSMutableArray arrayWithCapacity:mapped.count];
+                    for (NSUInteger i = 0; i < mapped.count; i++) {
+                        NSString *mk = [NSString stringWithFormat:@"%@%@.%lu", prefix, key, (unsigned long)i];
+                        [state.maskLayer addAnimation:mapped[i] forKey:mk];
+                        [installed addObject:mk];
+                    }
+                    keyDict[key] = installed;
+                    NSMutableDictionary *base = [NSMutableDictionary dictionary];
+                    C18FillMaskCaptureBaseline(animation, layer, base);
+                    if (base.count) baseDict[key] = base;
+                }
+                [blocked removeObject:key];
+            } else {
+                if (key.length) {
+                    C18FillMaskRemoveMappedKey(state.maskLayer, keyDict, baseDict, key);
+                    [blocked addObject:key];
+                } else {
+                    if (isFill) state.blockedUnnamedFill = YES;
+                    else state.blockedUnnamedRef = YES;
+                }
+                C18FillMaskRemoveAllMapped(state.maskLayer, state.fillKeys, state.fillBaselines);
+                C18FillMaskRemoveAllMapped(state.maskLayer, state.refKeys, state.refBaselines);
+                C18FillMaskSyncGeometry(state.maskLayer, state.activeRefLayer, state.fillLayer,
+                                        state.activeRole, YES);
+            }
+            [CATransaction commit];
+        }];
+        state.writing = NO;
+        if (!supported) C18SliderSyncGeometry(state.slider);
+    }
+}
+
+static void C18FillMaskLayerRemoved(CALayer *layer, NSString *key, BOOL all) {
+    if (!layer || !NSThread.isMainThread) return;
+    NSHashTable<C18FillMaskState *> *table = objc_getAssociatedObject(layer, &c18FillMaskLayerStatesKey);
+    if (!table.count) return;
+    for (C18FillMaskState *state in table.allObjects) {
+        if (!state || state.writing || !state.slider || !state.fill) continue;
+        BOOL isFill = (layer == state.fillLayer);
+        BOOL isRef = (layer == state.activeRefLayer);
+        if (!isFill && !isRef) continue;
+        state.writing = YES;
+        [UIView performWithoutAnimation:^{
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            if (all) {
+                if (isFill) {
+                    C18FillMaskRemoveAllMapped(state.maskLayer, state.fillKeys, state.fillBaselines);
+                    [state.blockedFillKeys removeAllObjects];
+                    state.blockedUnnamedFill = NO;
+                } else {
+                    C18FillMaskRemoveAllMapped(state.maskLayer, state.refKeys, state.refBaselines);
+                    [state.blockedRefKeys removeAllObjects];
+                    state.blockedUnnamedRef = NO;
+                }
+            } else if (key.length) {
+                if (isFill) {
+                    C18FillMaskRemoveMappedKey(state.maskLayer, state.fillKeys, state.fillBaselines, key);
+                    [state.blockedFillKeys removeObject:key];
+                } else {
+                    C18FillMaskRemoveMappedKey(state.maskLayer, state.refKeys, state.refBaselines, key);
+                    [state.blockedRefKeys removeObject:key];
+                }
+            }
+            [CATransaction commit];
+        }];
+        state.writing = NO;
+        if (C18FillMaskResolveRef(state)) {
+            BOOL fallback = C18FillMaskStateNeedsFallback(state);
+            C18FillMaskApplyMaskModel(state, fallback);
+        }
+    }
+}
+
+static BOOL C18FillMaskNeedsPresentation(UIView *slider) {
+    if (!slider) return NO;
+    UIView *fill = C18PillSliderFillView(slider);
+    if (!fill) return NO;
+    C18FillMaskState *state = objc_getAssociatedObject(fill, &c18PillFillMaskKey);
+    if (!state) return NO;
+    if (!C18FillMaskResolveRef(state)) return NO;
+    return C18FillMaskStateNeedsFallback(state);
+}
+
+// Clip the dynamic-height native white fill (valueIndicatorClippingView) using a
+// plain circular CALayer mask driven on CoreAnimation's native clock (zero phase
+// lag during dragging, tapping, expand/collapse, and elastic over-pull).
+static void C18PillUpdateSliderFillMask(UIView *slider, BOOL usePresentation) {
+    C18FillMaskState *state = C18FillMaskEnsureState(slider);
+    if (!state) return;
+    BOOL fallback = C18FillMaskStateNeedsFallback(state);
+    if (fallback) {
+        C18FillMaskApplyMaskModel(state, usePresentation);
+    } else if (!state.fillKeys.count && !state.refKeys.count) {
+        C18FillMaskApplyMaskModel(state, NO);
+    } else {
+        // Native CA clock animations are actively driving maskLayer at 120Hz;
+        // never overwrite with stale presentationLayer samples.
+        [UIView performWithoutAnimation:^{
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            if (state.fillLayer.cornerRadius != 0) state.fillLayer.cornerRadius = 0;
+            if (!state.fillLayer.mask || state.fillLayer.mask == state.maskLayer)
+                state.fillLayer.mask = state.maskLayer;
+            [CATransaction commit];
+        }];
+    }
+}
+
 static BOOL C18PillSliderIsAnimating(UIView *slider, UIView *refView, UIView *fill) {
     return C18GlassChainInFlight(slider) ||
            (refView && refView != slider && C18GlassChainInFlight(refView)) ||
            (fill && fill != slider && C18GlassChainInFlight(fill));
-}
-
-// Clip the dynamic-height native white fill (valueIndicatorClippingView) to the
-// track background's TRUE circular-arc capsule (CGPathCreateWithRoundedRect, NOT
-// UIBezierPath's continuous squircle) inset by C18PillBodyInset.
-// Keeps water-level flat across all percentages, prevents 1%/95% edge protrusion,
-// and tracks elastic overscroll stretch 1:1 with the glass capsule.
-static void C18PillUpdateSliderFillMask(UIView *slider, BOOL usePresentation) {
-    if (!NSThread.isMainThread || !slider) return;
-    if (!C18GlassSliderView(slider) && !C18GlassIs(slider, "MRUContinuousSliderView")) return;
-    if (!C18PillSliderShouldBeCapsule(slider)) return;
-    UIView *fill = C18PillSliderFillView(slider);
-    if (!fill) return;
-    UIView *refView = C18PillSliderReferenceView(slider);
-    if (!refView) return;
-
-    BOOL bothPresentation = usePresentation && refView.layer.presentationLayer && fill.layer.presentationLayer;
-    CALayer *refLayer = bothPresentation ? refView.layer.presentationLayer : refView.layer;
-    CALayer *fillLayer = bothPresentation ? fill.layer.presentationLayer : fill.layer;
-    if (C18SliderLayerRoot(refLayer) != C18SliderLayerRoot(fillLayer)) {
-        if (refView == slider) return;
-        refView = slider;
-        bothPresentation = usePresentation && refView.layer.presentationLayer && fill.layer.presentationLayer;
-        refLayer = bothPresentation ? refView.layer.presentationLayer : refView.layer;
-        fillLayer = bothPresentation ? fill.layer.presentationLayer : fill.layer;
-        if (C18SliderLayerRoot(refLayer) != C18SliderLayerRoot(fillLayer)) return;
-    }
-
-    CGRect refBounds = refLayer.bounds;
-    if (!C18GlassFiniteRect(refBounds)) refBounds = refView.bounds;
-    if (!C18GlassFiniteRect(refBounds)) return;
-    CGFloat shortSide = MIN(refBounds.size.width, refBounds.size.height);
-    CGFloat longSide = MAX(refBounds.size.width, refBounds.size.height);
-    if (longSide < shortSide * 1.15) return;
-
-    CGRect insetRef = CGRectInset(refBounds, C18PillBodyInset, C18PillBodyInset);
-    if (!C18GlassFiniteRect(insetRef)) return;
-    CGFloat refRadius = MIN(insetRef.size.width, insetRef.size.height) * 0.5;
-
-    CGRect capsuleInFill = [fillLayer convertRect:insetRef fromLayer:refLayer];
-    if (!C18GlassFiniteRect(capsuleInFill)) return;
-
-    CGFloat maxW = capsuleInFill.size.width * 0.5;
-    CGFloat maxH = capsuleInFill.size.height * 0.5;
-    CGFloat cornerW = MIN(refRadius * (capsuleInFill.size.width / insetRef.size.width), maxW);
-    CGFloat cornerH = MIN(refRadius * (capsuleInFill.size.height / insetRef.size.height), maxH);
-    if (!isfinite(cornerW) || !isfinite(cornerH) || cornerW < 0 || cornerH < 0) return;
-    if (2.0 * cornerW > capsuleInFill.size.width) cornerW = nextafter(cornerW, 0.0);
-    if (2.0 * cornerH > capsuleInFill.size.height) cornerH = nextafter(cornerH, 0.0);
-
-    CGPathRef cgPath = CGPathCreateWithRoundedRect(capsuleInFill, cornerW, cornerH, NULL);
-    if (!cgPath) return;
-
-    CAShapeLayer *mask = objc_getAssociatedObject(fill, &c18PillFillMaskKey);
-    if (!mask) {
-        mask = [CAShapeLayer layer];
-        mask.fillColor = UIColor.blackColor.CGColor;
-        mask.actions = @{ @"path": NSNull.null, @"bounds": NSNull.null, @"position": NSNull.null };
-        objc_setAssociatedObject(fill, &c18PillFillMaskKey, mask, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    // Never round the dynamic fill view itself; only the outer circular capsule mask clips it.
-    if (fill.layer.cornerRadius != 0) fill.layer.cornerRadius = 0;
-    mask.path = cgPath;
-    if (!fill.layer.mask || fill.layer.mask == mask) fill.layer.mask = mask;
-    [CATransaction commit];
-    CGPathRelease(cgPath);
 }
 
 // Keep background layer circular; clip white fill strictly via full-slider capsule mask.

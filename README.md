@@ -1,6 +1,14 @@
-# CC18 八模块版 · 1.0.27 滑杆白填充真圆弧贴合与弹性上拉同步修复
+# CC18 八模块版 · 1.0.28 滑杆白填充原生 CoreAnimation 时钟蒙版（零滞后零抖动）
 
 独立仓库 `SorenNing/cc18Shortened-version`，以软件源 1.0 的 79 文件快照为基线，不含已撤回的圆角滑块测试版。原核心仍由 `Vendor/baseline-*.deb` 提供。
+
+## 1.0.28 亮度/音量滑杆白填充底部抖动与展开/收起错位根治（原生 CA 时钟蒙版）
+
+- **根因**：1.0.27 的白填充仍使用 `CAShapeLayer` + `CADisplayLink` 读取 `presentationLayer` 逐帧重绘 `mask.path`，落后 `backboardd` 120Hz 渲染线程 1～2 帧：展开时底部白填充被切掉一截灰月牙、收起时残留放大态蒙版露出方角、快速拖动（100%→80%→94%→1%）时随 `fill.layer` 坐标上移导致底部脱离或 1% 消失。
+- **彻底重构（`C18FillMaskAnimation.h`、`C18GlassPillRadius.inc`、`C18SliderClock.inc`、`C18GlassSlider.inc`）**：
+  - 废除 `CAShapeLayer` 与 `CADisplayLink` 逐帧重写路径，改用纯 GPU 原生真圆弧 `CALayer`（`kCACornerCurveCircular` + `C18FillMaskBodyInset = 2/3 pt`）；
+  - 复用 `C18SliderClock.inc` 已安装的 `CALayer` 钩子，在同一 `CATransaction` 中以线性叠加的 `additive = YES` 动画直接把参考轨道（同级 `anchor` 或跨父重挂后的 `fill.superview`）的 `bounds`/`position`/`0.5×shortSide` 圆角以及 `fill.layer` 的 `-position`/`+anchorPoint·bounds.size` 反向补偿镜像到 `maskLayer`，实现拖动、1%/95%、100% 弹性过拉回弹及展开/收起全场景 **120Hz 零相位滞后**；
+  - 新增 `tools/test_fill_mask_clock.py` 在 macOS CI 真实 `QuartzCore`/`NSWindow` 合成器上实测 7 组弹簧场景（拖动、重叠流体弹簧、0%/1%、同级/父级展开收起、弹性回弹）均要求最大误差 `< 1e-3 pt`。
 
 ## 1.0.27 亮度/音量滑杆上下白填充边缘与继续上拉露出灰帽修复
 
