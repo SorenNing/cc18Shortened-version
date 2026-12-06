@@ -105,6 +105,10 @@ static inline BOOL C18ClockLayerMaybeWatched(CALayer *layer) {
 static C18SliderNativeClock *C18SliderClockForLayer(CALayer *layer) {
     return objc_getAssociatedObject(layer,&c18SliderNativeClockKey);
 }
+static BOOL C18SliderClockIsAnimating(C18GlassBinding *binding) {
+    C18SliderNativeClock *clock=binding.sliderClock;
+    return clock && (clock.mirroredKeys.count || clock.blockedKeys.count || clock.blockedUnnamed);
+}
 static BOOL C18SliderClockHasGeometry(CALayer *layer) {
     for (NSString *key in layer.animationKeys)
         if (C18GlassGeometryAnimation([layer animationForKey:key])) return YES;
@@ -156,34 +160,44 @@ static BOOL C18SliderNativeClockSync(UIView *slider, C18SliderSelection *selecti
             // The source and sibling have exactly the same local clock. An inside
             // plate ALREADY inherits source time, transform and position: never
             // apply those properties twice.
-            glass.layer.speed=binding.inside ? 1 : source.speed;
-            glass.layer.timeOffset=binding.inside ? 0 : source.timeOffset;
-            glass.layer.beginTime=binding.inside ? 0 : source.beginTime;
-            glass.layer.anchorPoint=binding.inside ? CGPointMake(.5,.5) : source.anchorPoint;
-            glass.layer.position=binding.inside ? CGPointMake(CGRectGetMidX(bounds),CGRectGetMidY(bounds)) : source.position;
-            glass.layer.transform=binding.inside ? CATransform3DIdentity : source.transform;
-            glass.layer.sublayerTransform=binding.inside ? CATransform3DIdentity : source.sublayerTransform;
-            if (!binding.inside) glass.layer.zPosition=source.zPosition;
+            float targetSpeed=binding.inside ? 1 : source.speed;
+            CFTimeInterval targetOffset=binding.inside ? 0 : source.timeOffset;
+            CFTimeInterval targetBegin=binding.inside ? 0 : source.beginTime;
+            CGPoint targetAnchor=binding.inside ? CGPointMake(.5,.5) : source.anchorPoint;
+            CGPoint targetPos=binding.inside ? CGPointMake(CGRectGetMidX(bounds),CGRectGetMidY(bounds)) : source.position;
+            CATransform3D targetTransform=binding.inside ? CATransform3DIdentity : source.transform;
+            CATransform3D targetSub=binding.inside ? CATransform3DIdentity : source.sublayerTransform;
+            if (glass.layer.speed!=targetSpeed) glass.layer.speed=binding.inside ? 1 : source.speed;
+            if (glass.layer.timeOffset!=targetOffset) glass.layer.timeOffset=binding.inside ? 0 : source.timeOffset;
+            if (glass.layer.beginTime!=targetBegin) glass.layer.beginTime=binding.inside ? 0 : source.beginTime;
+            if (!CGPointEqualToPoint(glass.layer.anchorPoint,targetAnchor)) glass.layer.anchorPoint=targetAnchor;
+            if (!CGPointEqualToPoint(glass.layer.position,targetPos)) glass.layer.position=targetPos;
+            if (!CATransform3DEqualToTransform(glass.layer.transform,targetTransform)) glass.layer.transform=targetTransform;
+            if (!CATransform3DEqualToTransform(glass.layer.sublayerTransform,targetSub)) glass.layer.sublayerTransform=targetSub;
+            if (!binding.inside && glass.layer.zPosition!=source.zPosition) glass.layer.zPosition=source.zPosition;
             NSString *pending=clock.pendingKey;
-            NSSet<NSString *> *current=[NSSet setWithArray:source.animationKeys ?: @[]];
-            for (NSString *key in current)
-                if (![key isEqualToString:pending] && ![clock.mirroredKeys containsObject:key] &&
-                    C18GlassGeometryAnimation([source animationForKey:key])) [clock.blockedKeys addObject:key];
-            for (NSString *key in clock.blockedKeys.allObjects)
-                if (![current containsObject:key]) [clock.blockedKeys removeObject:key];
-            for (NSString *key in clock.mirroredKeys.allObjects) if (![current containsObject:key]) {
-                [glass removeNativeClockAnimationForKey:key]; [clock.mirroredKeys removeObject:key];
-                [clock.modelBaselines removeObjectForKey:key];
-            }
-            // Absolute source animations were rebased once to our final model.
-            // If native changes that endpoint while the SAME animation is active,
-            // its absolute trajectory does not move but our additive base would.
-            // Fail closed until its keyed replacement arrives in this transaction.
-            for (NSString *key in clock.mirroredKeys.allObjects) {
-                if ([key isEqualToString:pending]) continue;
-                NSDictionary *base=clock.modelBaselines[key];
-                for (NSString *path in base) if (!C18SliderValuesNearEqual([source valueForKeyPath:path],base[path],path)) {
-                    [clock.blockedKeys addObject:key]; break;
+            NSArray<NSString *> *animKeys=source.animationKeys;
+            if (animKeys.count || clock.blockedKeys.count || clock.mirroredKeys.count) {
+                NSSet<NSString *> *current=[NSSet setWithArray:animKeys ?: @[]];
+                for (NSString *key in current)
+                    if (![key isEqualToString:pending] && ![clock.mirroredKeys containsObject:key] &&
+                        C18GlassGeometryAnimation([source animationForKey:key])) [clock.blockedKeys addObject:key];
+                for (NSString *key in clock.blockedKeys.allObjects)
+                    if (![current containsObject:key]) [clock.blockedKeys removeObject:key];
+                for (NSString *key in clock.mirroredKeys.allObjects) if (![current containsObject:key]) {
+                    [glass removeNativeClockAnimationForKey:key]; [clock.mirroredKeys removeObject:key];
+                    [clock.modelBaselines removeObjectForKey:key];
+                }
+                // Absolute source animations were rebased once to our final model.
+                // If native changes that endpoint while the SAME animation is active,
+                // its absolute trajectory does not move but our additive base would.
+                // Fail closed until its keyed replacement arrives in this transaction.
+                for (NSString *key in clock.mirroredKeys.allObjects) {
+                    if ([key isEqualToString:pending]) continue;
+                    NSDictionary *base=clock.modelBaselines[key];
+                    for (NSString *path in base) if (!C18SliderValuesNearEqual([source valueForKeyPath:path],base[path],path)) {
+                        [clock.blockedKeys addObject:key]; break;
+                    }
                 }
             }
             // A previously anonymous unsupported animation cannot be timed or

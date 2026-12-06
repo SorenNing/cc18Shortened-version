@@ -100,7 +100,8 @@ static BOOL C18GlassVisitConnectivity(UIView *view, UIView *scope, NSMutableSet<
         // Descend through native connectivity owners only. Stop at C18Tile and
         // C18RoundButton: their internals are not independent glass owners.
         if (node!=view && (round || tile)) continue;
-        for (UIView *child in [node.subviews copy]) [todo addObject:child];
+        NSArray<UIView *> *subs=node.subviews;
+        if (subs.count) for (UIView *child in [subs copy]) [todo addObject:child];
     }
     return visited;
 }

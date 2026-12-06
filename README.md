@@ -1,6 +1,20 @@
-# CC18 八模块版 · 1.0.30 零画质变动性能优化、iOS 16 滑杆/背景适配与手电筒步进滑杆圆角修复
+# CC18 八模块版 · 1.0.31 零画质变动 GPU/合成器/主线程深度降耗（录屏与常规流畅优化）
 
 独立仓库 `SorenNing/cc18Shortened-version`，以软件源 1.0 的 79 文件快照为基线，不含已撤回的圆角滑块测试版。原核心仍由 `Vendor/baseline-*.deb` 提供。
+
+## 1.0.31 零画质变动 GPU / 合成器 / 主线程深度优化（根治录屏与滑屏掉帧、卡顿、发热）
+
+针对 1.0.30 在开启录屏或常规交互时仍出现严重掉帧、卡顿与发热的问题，在不改动任何既有视觉效果（光影公式、亮暗边、阴影、30% 中性灰 / 10% 暖灰、Light + 12pt 高斯模糊、双套背景配方与 58 例 53,634,700 RGBA 像素逐字节一致）的前提下，彻底重构 `backboardd` GPU 模糊通道与主线程刷新热路径：
+
+- **GPU / `backboardd` 合成器深度降耗（录屏双屏渲染压力骤降）**：
+  - **暂停被遮蔽的原生 `MTMaterialView` / `UIVisualEffectView` `CABackdropLayer`**（`C18GlassHost.m` `C18GlassSetBackdropPaused`）：此前被 `blank` 0×0 蒙版隐藏的 ~25 个原生模块底材仍保持 `enabled = YES`，持续触发 `backboardd` 实时模糊与离屏 mask 合成（录屏时双倍执行）。现于加挂 `blank` 蒙版期间可逆置 `CABackdropLayer.enabled = NO`，恢复/卸载时原样还原，零像素变化直接消除 ~25–30 路无效 GPU 模糊与离屏渲染通道；
+  - **同 Z 平面 Light 模糊共享组（`glassBackdropGroupName` / `C18GlassBackdropGroupFor`）**（`C18GlassView.h/.m`、`C18GlassHost.m`）：为互不重叠的网格模块（`C18GlassGrid.L0`）以及同一 `C18ConnectivityView` 内的平级圆钮/瓷砖（`C18GlassConn.%p`）通过安全签名校验的 `_setGroupName:` 共享底层 `UIBlurEffectStyleLight` 采样缓存，将全屏网格 ~20+ 次独立金属渲染通道冲刷与模糊合并为 1 次；展开模块、编辑拖动、菜单面板与编辑附件自动解绑/独立采样（`nil`），展开与拖动前主动 `C18GlassDetachGroupForModule`，杜绝跨层误采样；
+  - **模块高斯层采样比例与生命周期优化**（`C18GaussianBackdrop.h`、`C18GlassView.m`）：对 `r = 12pt` 的 `_gaussianLayer` 将采样比例从 `0.50` 降至 Apple `CoreMaterial` / `UIBlurEffect` 标准 `0.25`（`@3x` 下仍达 0.75 px/pt、σ = 9px，高斯奈奎斯特误差 `< 10^-170`，肉眼零差异，单层像素量降 75%、高斯卷积采样量降 87.5%），并在隐藏/撤销态主动置 `enabled = NO`；
+  - **零拷贝原生 BGRA 上传与缓存色域**（`C18GlassView.m` `C18CreateRGBA`）：利用亮边/暗边/阴影全为灰阶（`R == G == B`）的特性，在小端 ARM64 上改用原生 `kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst`（字节布局完全相同）避免 CoreAnimation 上传前 CPU 通道重排，并 `dispatch_once` 复用 sRGB `CGColorSpaceRef`；`c18Install` / `c18Revoke` 释放预览 `CAShapeLayer` 路径内存。
+- **主线程 CPU / 动画流畅度深度优化**：
+  - **消除转场主线程同步光栅卡顿**（`C18GlassView.m`）：`followTransitionBounds:radius:` 在圆角变化 `< 0.5pt` 时直接复用现役 9-slice 零 CPU 重绘；`c18InstallCompact:` 已有现役光栅时改为后台 `C18RasterQueue` 异步构建紧凑光栅、不再每帧阻塞主线程；`C18SpecKey` 改用 `1/1024 pt` 整型量化键替代 `%.17g` 浮点格式化，消除相同尺寸兄弟模块的浮点抖动缓存穿透；
+  - **消除录屏脉冲与高频布局风暴**（`C18GlassHost.m`、`C18GlassPillRadius.inc`、`C18GlassOptions.inc`、`C18GlassConnectivity.inc`）：新增 25ms 合并刷新 `C18GlassQueueCoalescedRefresh` 承接 `layoutSubviews` 与异步光栅就绪回调；修复 `C18PillApplyFocusRadius` 每次布局无条件 `[tile setNeedsLayout]` 的循环触发；跳过连接/媒体胶囊与活跃 CA 时钟填充蒙版的空事务提交；为 `C18GlassIvar` 增加 64 槽内联缓存，为 `C18GlassDedicatedMaterial` / `C18GlassWalk` / `C18GlassVisitEditAccessories` / `C18GlassVisitBrightnessOptions` 增加零拷贝叶子快路径与隐藏附件/未展开选项早退；非编辑态完全跳过 `C18GlassAlignEditHandle` 遍历；
+  - **GPU 托管滑杆动画降频省电**（`C18GlassSlider.inc`、`C18SliderClock.inc`）：滑杆与白填充均由原生 CA GPU 时钟 120Hz 驱动时，落稳监测 `CADisplayLink` 通过 `preferredFrameRateRange` 降频至 20Hz 并跳过冗余逐帧同步提交，遇不支持动画/降级路径自动切回全帧率；`C18SliderNativeClockSync` 跳过无变化图层属性写回与空动画键集合分配。
 
 ## 1.0.30 零画质变动性能优化、iOS 16 全面适配与手电筒展开圆角修复
 

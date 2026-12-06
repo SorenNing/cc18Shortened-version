@@ -104,6 +104,11 @@ assert 'MRUContinuousSliderView' in inc
 assert 'MRUVolumeSlider' in host
 assert '!background.hidden' in slider_inc
 assert 'C18ClockLayerMaybeWatched' in (ROOT / 'C18SliderClock.inc').read_text()
+assert 'C18GlassSetBackdropPaused' in host and 'C18GlassBackdropGroupFor' in host
+assert 'C18GlassQueueCoalescedRefresh' in host
+assert 'glassBackdropGroupName' in (ROOT / 'C18GlassView.m').read_text()
+assert 'C18SetGaussianBackdropEnabled' in (ROOT / 'C18GaussianBackdrop.h').read_text()
+assert '@0.25' in (ROOT / 'C18GaussianBackdrop.h').read_text()
 assert 'valueIndicatorClippingView' in inc
 assert 'kCACornerCurveCircular' in inc
 assert 'C18PillUpdateSliderFillMask' in inc

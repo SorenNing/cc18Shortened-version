@@ -25,6 +25,8 @@ API_AVAILABLE(ios(13.0))
 @property(nonatomic) CGFloat glassCornerRadius;
 /** Match the native continuous/circular contour. */
 @property(nonatomic) BOOL glassContinuousCorners;
+/** Optional Z-plane-isolated backdrop group name for non-overlapping Light plates. */
+@property(nonatomic, copy, nullable) NSString *glassBackdropGroupName;
 - (void)followTransitionBounds:(CGRect)bounds radius:(CGFloat)radius;
 - (void)endTransitionGeometry;
 /** Native slider geometry is mirrored in the source addAnimation transaction.

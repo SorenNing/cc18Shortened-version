@@ -151,7 +151,8 @@ static void C18GlassWalkOptions(UIView *root,UIView *owner,UIView *scope,NSMutab
                 [background isDescendantOfView:v])
                 C18OptionPlate(background,owner,root,scope,NO,seen,current);
         }
-        for (UIView *child in [v.subviews copy]) [todo addObject:child];
+        NSArray<UIView *> *subs=v.subviews;
+        if (subs.count) for (UIView *child in [subs copy]) [todo addObject:child];
     }
 }
 static void C18GlassVisitBrightnessOptions(UIView *owner,UIView *scope,NSMutableSet<UIView *> *seen) {
@@ -159,18 +160,23 @@ static void C18GlassVisitBrightnessOptions(UIView *owner,UIView *scope,NSMutable
         !C18GlassIs(owner,"C18ButtonModuleView")) return;
     C18OptionRegistry *registry=objc_getAssociatedObject(owner,&c18OptionRegistryKey);
     NSHashTable<UIView *> *previous=registry.anchors;
-    NSMutableSet<UIView *> *current=[NSMutableSet set];
     // viewIfLoaded must not create controllers, trigger privacy prompts or start recording.
     const char *names[]={"_background","_vc"};
+    UIView *loadedContents[2]={nil,nil};
     for (NSUInteger i=0;i<2;i++) {
         UIViewController *vc=C18GlassIvar(owner,names[i]);
         if (![vc isKindOfClass:UIViewController.class]) continue;
         UIView *content=vc.viewIfLoaded;
-        if (content && [content isDescendantOfView:owner])
-            C18GlassWalkOptions(content,owner,scope,seen,current);
+        if (content && [content isDescendantOfView:owner]) loadedContents[i]=content;
     }
     UIView *holder=C18GlassIvar(owner,"_holder");
-    if (C18GlassIs(holder,"C18BackgroundHolder") && [holder isDescendantOfView:owner])
+    BOOL hasHolder=C18GlassIs(holder,"C18BackgroundHolder") && [holder isDescendantOfView:owner];
+    if (!previous.count && !loadedContents[0] && !loadedContents[1] && !hasHolder) return;
+    NSMutableSet<UIView *> *current=[NSMutableSet set];
+    for (NSUInteger i=0;i<2;i++) {
+        if (loadedContents[i]) C18GlassWalkOptions(loadedContents[i],owner,scope,seen,current);
+    }
+    if (hasHolder)
         C18GlassWalkOptions(holder,owner,scope,seen,current);
     // The host intentionally retains unseen attached bindings during reparenting.
     // Reconcile OUR previous local anchors explicitly, including replaced/unloaded

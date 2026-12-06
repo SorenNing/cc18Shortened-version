@@ -127,6 +127,7 @@ static void C18PillApplyConnectivityRadius(UIView *self) {
     UIView *bg = C18GlassIvar(self, "_backgroundMaterial");
     if (![bg isKindOfClass:UIView.class] || !C18GlassFiniteRect(bg.bounds)) return;
     CGFloat pill = MIN(bg.bounds.size.width, bg.bounds.size.height) * 0.5;
+    if (bg.layer.cornerCurve == kCACornerCurveCircular && fabs(bg.layer.cornerRadius - pill) <= 0.1) return;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     bg.layer.cornerCurve = kCACornerCurveCircular;
@@ -143,13 +144,18 @@ static void C18PillApplyNowPlayingRadius(UIView *self) {
     CGRect refBounds = ([mat isKindOfClass:UIView.class] && C18GlassFiniteRect(mat.bounds)) ? mat.bounds : self.bounds;
     if (!C18GlassFiniteRect(refBounds)) return;
     CGFloat pill = MIN(refBounds.size.width, refBounds.size.height) * 0.5;
+    BOOL needMat = [mat isKindOfClass:UIView.class] &&
+        (mat.layer.cornerCurve != kCACornerCurveCircular || fabs(mat.layer.cornerRadius - pill) > 0.1);
+    BOOL needGlow = [glow isKindOfClass:UIView.class] &&
+        (glow.layer.cornerCurve != kCACornerCurveCircular || fabs(glow.layer.cornerRadius - pill) > 0.1);
+    if (!needMat && !needGlow) return;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    if ([mat isKindOfClass:UIView.class]) {
+    if (needMat) {
         mat.layer.cornerCurve = kCACornerCurveCircular;
         if (fabs(mat.layer.cornerRadius - pill) > 0.1) mat.layer.cornerRadius = pill;
     }
-    if ([glow isKindOfClass:UIView.class]) {
+    if (needGlow) {
         glow.layer.cornerCurve = kCACornerCurveCircular;
         if (fabs(glow.layer.cornerRadius - pill) > 0.1) glow.layer.cornerRadius = pill;
     }
@@ -168,13 +174,23 @@ static void C18PillApplyFocusRadius(UIView *self) {
     CGFloat pill = MIN(b.size.width, b.size.height) * 0.5;
     UIView *tile = C18GlassIvar(self, "_tile");
     SEL setR = sel_registerName("setCornerRadius:");
+    SEL getR = sel_registerName("cornerRadius");
     if (tile && C18HookCanInstall(object_getClass(tile), setR, "v", @[@"d"])) {
-        ((void(*)(id, SEL, CGFloat))objc_msgSend)(tile, setR, pill);
-        [tile setNeedsLayout];
+        BOOL needTile = YES;
+        if (C18HookCanInstall(object_getClass(tile), getR, "d", @[])) {
+            CGFloat cur = ((CGFloat(*)(id, SEL))objc_msgSend)(tile, getR);
+            needTile = fabs(cur - pill) > 0.1;
+        } else {
+            needTile = fabs(tile.layer.cornerRadius - pill) > 0.1;
+        }
+        if (needTile) {
+            ((void(*)(id, SEL, CGFloat))objc_msgSend)(tile, setR, pill);
+            [tile setNeedsLayout];
+        }
     }
     if (bg) {
-        bg.layer.cornerCurve = kCACornerCurveCircular;
-        bg.layer.cornerRadius = pill;
+        if (bg.layer.cornerCurve != kCACornerCurveCircular) bg.layer.cornerCurve = kCACornerCurveCircular;
+        if (fabs(bg.layer.cornerRadius - pill) > 0.1) bg.layer.cornerRadius = pill;
     }
 }
 
@@ -697,14 +713,17 @@ static void C18PillUpdateSliderFillMask(UIView *slider, BOOL usePresentation) {
     } else {
         // Native CA clock animations are actively driving maskLayer at 120Hz;
         // never overwrite with stale presentationLayer samples.
-        [UIView performWithoutAnimation:^{
-            [CATransaction begin];
-            [CATransaction setDisableActions:YES];
-            if (state.fillLayer.cornerRadius != 0) state.fillLayer.cornerRadius = 0;
-            if (!state.fillLayer.mask || state.fillLayer.mask == state.maskLayer)
-                state.fillLayer.mask = state.maskLayer;
-            [CATransaction commit];
-        }];
+        if (state.fillLayer.cornerRadius != 0 ||
+            (!state.fillLayer.mask && state.maskLayer)) {
+            [UIView performWithoutAnimation:^{
+                [CATransaction begin];
+                [CATransaction setDisableActions:YES];
+                if (state.fillLayer.cornerRadius != 0) state.fillLayer.cornerRadius = 0;
+                if (!state.fillLayer.mask || state.fillLayer.mask == state.maskLayer)
+                    state.fillLayer.mask = state.maskLayer;
+                [CATransaction commit];
+            }];
+        }
     }
 }
 

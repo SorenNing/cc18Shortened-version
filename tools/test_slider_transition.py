@@ -459,7 +459,8 @@ def production_source():
     slider = (ROOT / 'C18GlassSlider.inc').read_text()
     host_names = ('C18GlassFiniteRect', 'C18GlassIs', 'C18GlassIvar',
                   'C18GlassSliderView', 'C18GlassNativeRadius',
-                  'C18GlassRestoreMask', 'C18GlassApplyVisibility')
+                  'C18GlassSetBackdropPaused', 'C18GlassRestoreMask',
+                  'C18GlassApplyVisibility')
     slider_names = ('C18SliderDarkBase', 'C18SliderUpdateColorLease',
                     'C18SliderCanFollowAnchor', 'C18SliderRehomeGlass',
                     'C18SliderAffineFinite', 'C18SliderLayerRoot',

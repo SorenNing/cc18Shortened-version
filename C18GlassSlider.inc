@@ -323,8 +323,11 @@ static BOOL C18SliderAlignLayer(UIView *slider, C18SliderSelection *selection, B
                 C18PillUpdateSliderFillMask(slider,NO);
                 [c18SliderAnimating removeObject:slider];
             } else {
-                C18SliderNativeClockSync(slider,selection);
-                C18PillUpdateSliderFillMask(slider,YES);
+                C18SliderNativeClock *clock=selection.binding.sliderClock;
+                if (clock.blockedKeys.count || clock.blockedUnnamed || !selection.binding.geometrySynchronized) {
+                    C18SliderNativeClockSync(slider,selection);
+                }
+                if (C18FillMaskNeedsPresentation(slider)) C18PillUpdateSliderFillMask(slider,YES);
             }
             continue;
         }
@@ -369,6 +372,22 @@ static void C18SliderSyncGeometry(UIView *slider) {
                 c18SliderLink=[CADisplayLink displayLinkWithTarget:[C18SliderSpringObserver new] selector:@selector(tick:)];
                 [c18SliderLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
             }
+#if TARGET_OS_IPHONE && defined(UIKIT_EXTERN)
+            if (@available(iOS 15.0, *)) {
+                BOOL needsHighRate=!coupled || C18FillMaskNeedsPresentation(slider);
+                if (!needsHighRate) {
+                    for (UIView *other in c18SliderAnimating.allObjects) {
+                        C18SliderSelection *os=objc_getAssociatedObject(other,&c18SliderSelectionKey);
+                        if (!os.binding.sliderClock || C18FillMaskNeedsPresentation(other)) {
+                            needsHighRate=YES; break;
+                        }
+                    }
+                }
+                CAFrameRateRange range=needsHighRate ? CAFrameRateRangeDefault : CAFrameRateRangeMake(15, 30, 20);
+                if (c18SliderLink.preferredFrameRateRange.preferred!=range.preferred)
+                    c18SliderLink.preferredFrameRateRange=range;
+            }
+#endif
             if (coupled) C18SliderNativeClockSync(slider,selection);
             else C18SliderAlignLayer(slider,selection,YES);
             C18PillUpdateSliderFillMask(slider,YES);

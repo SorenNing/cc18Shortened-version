@@ -53,6 +53,8 @@ static Class materialClass;
 @property(nonatomic) BOOL sliderTrack;
 @property(nonatomic) BOOL geometrySynchronized;
 @property(nonatomic) BOOL inside;
+@property(nonatomic) BOOL pausedBackdrop;
+@property(nonatomic) BOOL originalBackdropEnabled;
 @end
 
 static BOOL C18GlassFiniteRect(CGRect r) {
@@ -97,7 +99,23 @@ static BOOL C18GlassIs(id view, const char *name) {
 }
 static id C18GlassIvar(id object, const char *name) {
     if (!object || !name) return nil;
-    Ivar ivar=class_getInstanceVariable(object_getClass(object),name);
+    Class cls=object_getClass(object);
+    if (NSThread.isMainThread) {
+        enum { C18IvarCacheSize = 64 };
+        static struct { Class cls; const char *name; Ivar ivar; uint8_t kind; } cache[C18IvarCacheSize];
+        uintptr_t h=((uintptr_t)(__bridge void *)cls >> 4) ^ ((uintptr_t)name >> 2);
+        NSUInteger slot=(NSUInteger)(h & (C18IvarCacheSize - 1));
+        if (cache[slot].cls==cls &&
+            (cache[slot].name==name || (cache[slot].name && !strcmp(cache[slot].name,name)))) {
+            return cache[slot].kind==1 ? object_getIvar(object,cache[slot].ivar) : nil;
+        }
+        Ivar ivar=class_getInstanceVariable(cls,name);
+        const char *type=ivar ? ivar_getTypeEncoding(ivar) : NULL;
+        uint8_t kind=(type && type[0]=='@' && type[1]!='?') ? 1 : 2;
+        cache[slot].cls=cls; cache[slot].name=name; cache[slot].ivar=ivar; cache[slot].kind=kind;
+        return kind==1 ? object_getIvar(object,ivar) : nil;
+    }
+    Ivar ivar=class_getInstanceVariable(cls,name);
     const char *type=ivar ? ivar_getTypeEncoding(ivar) : NULL;
     return type && type[0]=='@' && type[1]!='?' ? object_getIvar(object,ivar) : nil;
 }
@@ -153,6 +171,11 @@ static BOOL C18MediaFinishing;
 static NSUInteger C18MediaSettledFrames;
 static void C18MediaStop(void);
 static void C18GlassQueueRefresh(void);
+static void C18GlassQueueCoalescedRefresh(void);
+static NSString *C18GlassBackdropGroupFor(UIView *anchor, UIView *module, BOOL inside, C18GlassBinding *binding);
+static BOOL C18SliderClockIsAnimating(C18GlassBinding *binding);
+static __weak UIView *c18RefreshExpanded, *c18RefreshDrag, *c18RefreshResize, *c18RefreshResizeFinish;
+static BOOL c18RefreshSnapshotActive;
 static void C18SliderStopObserving(void);
 static void C18SliderReleaseNativeClock(C18GlassBinding *binding);
 static void C18SliderSyncGeometry(UIView *slider);
@@ -177,7 +200,47 @@ static void C18FillMaskLayerChanged(CALayer *layer);
 static void C18FillMaskLayerAdded(CALayer *layer, CAAnimation *animation, NSString *key);
 static void C18FillMaskLayerRemoved(CALayer *layer, NSString *key, BOOL all);
 static BOOL C18FillMaskNeedsPresentation(UIView *slider);
+// Pause/resume underlying CABackdropLayer on masked-out native MTMaterialView /
+// UIVisualEffectView surfaces so backboardd skips ~22+ dead blur passes/frame
+// while the layer is already hidden behind a zero-bounds mask. Strictly reversible.
+static void C18GlassSetBackdropPaused(UIView *view, BOOL paused, BOOL *savedFlag, BOOL *savedEnabled) {
+    if (!view || !savedFlag || !savedEnabled) return;
+    static Class backdropClass, effectClass;
+    static BOOL resolved;
+    static SEL getSel, setSel;
+    if (!resolved) {
+        resolved=YES;
+        backdropClass=objc_getClass("CABackdropLayer");
+        effectClass=objc_getClass("UIVisualEffectView");
+        getSel=sel_registerName("isEnabled");
+        setSel=sel_registerName("setEnabled:");
+    }
+    if (!backdropClass) return;
+    CALayer *target=nil;
+    if ([view.layer isKindOfClass:backdropClass]) {
+        target=view.layer;
+    } else if (effectClass && [view isKindOfClass:effectClass]) {
+        for (UIView *sub in view.subviews) {
+            if ([sub.layer isKindOfClass:backdropClass]) { target=sub.layer; break; }
+        }
+    }
+    if (!target) return;
+    Class cls=object_getClass(target);
+    if (!C18HookCanInstall(cls,getSel,"B",@[]) || !C18HookCanInstall(cls,setSel,"v",@[@"B"])) return;
+    if (paused) {
+        BOOL cur=((BOOL(*)(id,SEL))objc_msgSend)(target,getSel);
+        if (!*savedFlag) { *savedEnabled=cur; *savedFlag=YES; }
+        if (cur) ((void(*)(id,SEL,BOOL))objc_msgSend)(target,setSel,NO);
+    } else if (*savedFlag) {
+        BOOL cur=((BOOL(*)(id,SEL))objc_msgSend)(target,getSel);
+        if (cur!=*savedEnabled) ((void(*)(id,SEL,BOOL))objc_msgSend)(target,setSel,*savedEnabled);
+        *savedFlag=NO;
+    }
+}
 static void C18GlassRestoreMask(C18GlassBinding *b) {
+    BOOL savedFlag=b.pausedBackdrop, savedEnabled=b.originalBackdropEnabled;
+    C18GlassSetBackdropPaused(b.anchor,NO,&savedFlag,&savedEnabled);
+    b.pausedBackdrop=savedFlag;
     if (b.ownsMask && b.blank && b.anchor.layer.mask==b.blank)
         b.anchor.layer.mask=b.originalMask;
     b.ownsMask=NO;
@@ -200,14 +263,17 @@ static void C18GlassApplyVisibility(C18GlassBinding *b) {
         (b.sliderOwner && !b.geometrySynchronized)) {
         C18GlassRestoreMask(b);
         C18SliderUpdateColorLease(b);
-        b.glass.hidden=YES;
+        if (!b.glass.hidden) b.glass.hidden=YES;
         return;
     }
     C18SliderUpdateColorLease(b);
     // Do not hand a material back during transient native alpha/hidden values.
     // Reapply only our own mask and never overwrite a native replacement mask.
     if (b.replace && b.glass.ready && (!b.blank || a.layer.mask!=b.blank)) {
-        if (a.layer.mask && a.layer.mask!=b.blank) { b.glass.hidden=YES; return; }
+        if (a.layer.mask && a.layer.mask!=b.blank) {
+            if (!b.glass.hidden) b.glass.hidden=YES;
+            return;
+        }
         b.originalMask=a.layer.mask;
         if (!b.blank) b.blank=[CALayer layer];
         b.blank.bounds=CGRectZero;
@@ -215,33 +281,49 @@ static void C18GlassApplyVisibility(C18GlassBinding *b) {
         a.layer.mask=b.blank;
         b.ownsMask=(a.layer.mask==b.blank);
     }
+    if (b.ownsMask && b.blank && a.layer.mask==b.blank) {
+        BOOL savedFlag=b.pausedBackdrop, savedEnabled=b.originalBackdropEnabled;
+        C18GlassSetBackdropPaused(a,YES,&savedFlag,&savedEnabled);
+        b.pausedBackdrop=savedFlag; b.originalBackdropEnabled=savedEnabled;
+    }
     if (b.inside) {
-        b.glass.hidden=NO; b.glass.layer.opacity=1;
-        [b.glass.layer removeAnimationForKey:@"c18.native.opacity"];
-        b.nativeOpacityAnimation=nil; return;
+        if (b.glass.hidden) b.glass.hidden=NO;
+        if (b.glass.layer.opacity!=1) b.glass.layer.opacity=1;
+        if (b.nativeOpacityAnimation) {
+            [b.glass.layer removeAnimationForKey:@"c18.native.opacity"];
+            b.nativeOpacityAnimation=nil;
+        }
+        return;
     }
     UIView *roundButton=a.superview;
     if (C18GlassIs(b.module,"C18ConnectivityView") && C18GlassIs(roundButton,"C18RoundButton") &&
         [roundButton isKindOfClass:UIControl.class] && a==C18GlassIvar(roundButton,"_normalBackground")) {
         UIControl *control=(UIControl *)roundButton;
-        b.glass.hidden=roundButton.hidden || control.selected || !b.glass.ready;
+        BOOL desiredHidden=roundButton.hidden || control.selected || !b.glass.ready;
+        if (b.glass.hidden!=desiredHidden) b.glass.hidden=desiredHidden;
         CALayer *controlLayer=roundButton.layer.presentationLayer ?: roundButton.layer;
-        b.glass.layer.opacity=controlLayer.opacity;
-        [b.glass.layer removeAnimationForKey:@"c18.native.opacity"];
-        b.nativeOpacityAnimation=nil;
+        if (b.glass.layer.opacity!=controlLayer.opacity) b.glass.layer.opacity=controlLayer.opacity;
+        if (b.nativeOpacityAnimation) {
+            [b.glass.layer removeAnimationForKey:@"c18.native.opacity"];
+            b.nativeOpacityAnimation=nil;
+        }
         return;
     }
     if (b.sliderTrack) {
         UIView *owner=a.superview;
         while (owner && owner!=b.module && !C18GlassSliderView(owner) &&
                !C18GlassIs(owner,"MRUContinuousSliderView")) owner=owner.superview;
-        b.glass.hidden=!b.geometrySynchronized || (owner && owner.hidden) || !b.glass.ready;
-        b.glass.layer.opacity=1.0;
-        [b.glass.layer removeAnimationForKey:@"c18.native.opacity"];
-        b.nativeOpacityAnimation=nil;
+        BOOL desiredHidden=!b.geometrySynchronized || (owner && owner.hidden) || !b.glass.ready;
+        if (b.glass.hidden!=desiredHidden) b.glass.hidden=desiredHidden;
+        if (b.glass.layer.opacity!=1.0f) b.glass.layer.opacity=1.0f;
+        if (b.nativeOpacityAnimation) {
+            [b.glass.layer removeAnimationForKey:@"c18.native.opacity"];
+            b.nativeOpacityAnimation=nil;
+        }
         return;
     }
-    b.glass.hidden=a.hidden || !b.glass.ready;
+    BOOL desiredHidden=a.hidden || !b.glass.ready;
+    if (b.glass.hidden!=desiredHidden) b.glass.hidden=desiredHidden;
     if (b.glass.layer.opacity!=a.layer.opacity) b.glass.layer.opacity=a.layer.opacity;
     CAAnimation *animation=[a.layer animationForKey:@"opacity"];
     if (animation && animation!=b.nativeOpacityAnimation) {
@@ -266,9 +348,12 @@ static char suppressionKey;
 @property(nonatomic, strong) CALayer *blank;
 @property(nonatomic, strong) CALayer *originalMask;
 @property(nonatomic) BOOL ownsMask;
+@property(nonatomic) BOOL pausedBackdrop;
+@property(nonatomic) BOOL originalBackdropEnabled;
 @end
 @implementation C18GlassSuppression
 - (void)restore {
+    C18GlassSetBackdropPaused(_surface,NO,&_pausedBackdrop,&_originalBackdropEnabled);
     if (_ownsMask && _blank && _surface.layer.mask==_blank) _surface.layer.mask=_originalMask;
     _ownsMask=NO; _originalMask=nil;
 }
@@ -295,6 +380,11 @@ static void C18GlassSuppressSurface(UIView *surface, BOOL suppress) {
         s.blank.bounds=CGRectZero; s.blank.contents=nil;
         surface.layer.mask=s.blank;
         s.ownsMask=(surface.layer.mask==s.blank);
+    }
+    if (s.ownsMask && s.blank && surface.layer.mask==s.blank) {
+        BOOL savedFlag=s.pausedBackdrop, savedEnabled=s.originalBackdropEnabled;
+        C18GlassSetBackdropPaused(surface,YES,&savedFlag,&savedEnabled);
+        s.pausedBackdrop=savedFlag; s.originalBackdropEnabled=savedEnabled;
     }
 }
 
@@ -391,7 +481,7 @@ static void C18GlassBind(UIView *anchor, UIView *module, BOOL replace, BOOL insi
             [CATransaction setDisableActions:YES];
             C18GlassApplyVisibility(weakBinding);
             [CATransaction commit];
-            if (view.ready) C18GlassQueueRefresh();
+            if (view.ready) C18GlassQueueCoalescedRefresh();
         };
         objc_setAssociatedObject(anchor,&bindingKey,b,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (!bindings) bindings=[NSHashTable weakObjectsHashTable];
@@ -409,7 +499,9 @@ static void C18GlassBind(UIView *anchor, UIView *module, BOOL replace, BOOL insi
             [parent insertSubview:b.glass aboveSubview:anchor];
     }
     b.shellRoot=C18GlassIvar(C18FiveLiveShell(),"_root");
-    b.glass.glassContinuousCorners=[anchor.layer.cornerCurve isEqualToString:kCACornerCurveContinuous];
+    if (!C18SliderClockIsAnimating(b)) {
+        b.glass.glassBackdropGroupName=C18GlassBackdropGroupFor(anchor,module,inside,b);
+    }
     // Never commit final model position/bounds on top of a live presentation sample.
     if (C18MediaAlign(b)) { C18GlassApplyVisibility(b); return; }
     if (b.sliderTrack && !CGRectIsEmpty(b.glass.bounds) && (C18SliderObservedAnchor(anchor) || C18GlassChainInFlight(anchor))) { C18GlassApplyVisibility(b); return; }
@@ -424,6 +516,7 @@ static void C18GlassBind(UIView *anchor, UIView *module, BOOL replace, BOOL insi
         if (!CGPointEqualToPoint(b.glass.layer.position,anchor.layer.position)) b.glass.layer.position=anchor.layer.position;
         if (b.glass.layer.zPosition!=anchor.layer.zPosition) b.glass.layer.zPosition=anchor.layer.zPosition;
     }
+    BOOL continuous=[anchor.layer.cornerCurve isEqualToString:kCACornerCurveContinuous];
     CGFloat nativeRadius=corner;
     if (nativeRadius<=0) nativeRadius=C18GlassNativeRadius(anchor);
     if (b.sliderOwner || b.sliderTrack) {
@@ -436,9 +529,10 @@ static void C18GlassBind(UIView *anchor, UIView *module, BOOL replace, BOOL insi
         }
         if (sliderOwner && C18PillSliderShouldBeCapsule(sliderOwner)) {
             nativeRadius=C18PillSliderCapsuleRadius(sliderOwner,anchor.bounds,nativeRadius);
-            b.glass.glassContinuousCorners=NO;
+            continuous=NO;
         }
     }
+    if (b.glass.glassContinuousCorners!=continuous) b.glass.glassContinuousCorners=continuous;
     b.glass.glassCornerRadius=nativeRadius;
     C18GlassApplyVisibility(b);
 }
@@ -468,7 +562,9 @@ static CGFloat C18GlassNativeRadius(UIView *view) {
 }
 static BOOL C18GlassDedicatedMaterial(UIView *view) {
     if (!C18GlassIsMaterial(view) || view.gestureRecognizers.count || view.isAccessibilityElement) return NO;
-    NSMutableArray<UIView *> *todo=[view.subviews mutableCopy];
+    NSArray<UIView *> *direct=view.subviews;
+    if (!direct.count) return YES;
+    NSMutableArray<UIView *> *todo=[direct mutableCopy];
     NSUInteger budget=64;
     while (todo.count) {
         if (!budget--) return NO;
@@ -476,7 +572,8 @@ static BOOL C18GlassDedicatedMaterial(UIView *view) {
         if ([child isKindOfClass:UIControl.class] || [child isKindOfClass:UILabel.class] ||
             [child isKindOfClass:UIImageView.class] || child.isAccessibilityElement ||
             child.gestureRecognizers.count || child.interactions.count) return NO;
-        [todo addObjectsFromArray:child.subviews];
+        NSArray<UIView *> *grand=child.subviews;
+        if (grand.count) [todo addObjectsFromArray:grand];
     }
     return YES;
 }
@@ -561,7 +658,9 @@ static void C18GlassWalk(UIView *view, UIView *scope, BOOL slider,
         }
         if (C18GlassIs(view,"CCUISteppedSliderView")) C18PillSyncSliderView(view);
     }
-    for (UIView *child in [view.subviews copy]) {
+    NSArray<UIView *> *children=view.subviews;
+    if (!children.count) return;
+    for (UIView *child in [children copy]) {
         if (child==skipLeaf) continue;
         C18GlassWalk(child,scope,slider,seen,depth+1,budget);
     }
@@ -575,7 +674,8 @@ static void C18GlassVisitEditAccessories(UIView *module,UIView *root,NSMutableSe
     const char *names[]={"_closeBox","_resizeHandle"};
     for (NSUInteger i=0;i<2;i++) {
         UIView *accessory=C18GlassIvar(module,names[i]);
-        if (!accessory || !C18GlassVisibleInModule(accessory,module)) continue;
+        if (!accessory || accessory.hidden || accessory.alpha<=0.01 ||
+            !C18GlassVisibleInModule(accessory,module)) continue;
         NSUInteger budget=512;
         C18GlassWalk(accessory,module,NO,seen,0,&budget);
         // System close-box implementations can use UIVisualEffectView rather
@@ -594,7 +694,8 @@ static void C18GlassVisitEditAccessories(UIView *module,UIView *root,NSMutableSe
                 continue;
             }
             if ([node isKindOfClass:UILabel.class] || [node isKindOfClass:UIImageView.class]) continue;
-            [todo addObjectsFromArray:[node.subviews copy]];
+            NSArray<UIView *> *subs=node.subviews;
+            if (subs.count) [todo addObjectsFromArray:[subs copy]];
         }
     }
 }
@@ -644,6 +745,64 @@ static BOOL C18GlassVisitUptime(UIView *wrapper, UIView *content, NSMutableSet<U
 static BOOL refreshing;
 static BOOL finishingCollapse;
 static BOOL pending;
+static BOOL pendingCoalesced;
+static NSUInteger c18RefreshCoalesceGen;
+
+// Assign a Z-plane-isolated backdrop group name for _material (UIVisualEffectView Light)
+// so non-overlapping peer modules on the same Z-plane share ONE single GPU blur pass
+// in backboardd instead of ~25 separate framebuffer resolves & tile flushes per frame.
+static NSString *C18GlassBackdropGroupFor(UIView *anchor, UIView *module, BOOL inside, C18GlassBinding *binding) {
+    if (!anchor || inside || binding.panelHost) return nil;
+    id shell=C18FiveLiveShell();
+    UIView *exp=c18RefreshSnapshotActive ? c18RefreshExpanded : C18GlassIvar(shell,"_expandedModule");
+    UIView *expContent=exp ? C18FiveObject(exp,sel_registerName("contentView")) : nil;
+    UIView *drag=c18RefreshSnapshotActive ? c18RefreshDrag : C18GlassIvar(shell,"_dragView");
+    UIView *rsz=c18RefreshSnapshotActive ? c18RefreshResize : C18GlassIvar(shell,"_resizeView");
+    UIView *rszf=c18RefreshSnapshotActive ? c18RefreshResizeFinish : C18GlassIvar(shell,"_resizeFinishView");
+    UIView *conn=nil;
+    BOOL isConnOuter=NO;
+    for (UIView *p=anchor; p; p=p.superview) {
+        if (p==drag || p==rsz || p==rszf || C18GlassIs(p,"C18ScaledHostView") ||
+            C18GlassIs(p,"C18ResizeHandle")) return nil;
+        if (C18GlassIs(p,"C18ConnectivityView")) {
+            conn=p;
+            isConnOuter=(anchor==C18GlassIvar(p,"_backgroundMaterial"));
+        }
+        if (C18GlassIs(p,"C18ModuleView")) {
+            UIView *closeBox=C18GlassIvar(p,"_closeBox");
+            UIView *resizeHandle=C18GlassIvar(p,"_resizeHandle");
+            if ((closeBox && [anchor isDescendantOfView:closeBox]) ||
+                (resizeHandle && [anchor isDescendantOfView:resizeHandle])) return nil;
+        }
+        if (p==exp || p==expContent) {
+            // Peer tiles/buttons inside an expanded Connectivity modal still share
+            // one non-overlapping Z-plane; everything else floating stays ungrouped.
+            if (conn && !isConnOuter) break;
+            return nil;
+        }
+    }
+    if (conn && !isConnOuter) {
+        return [NSString stringWithFormat:@"C18GlassConn.%p",conn];
+    }
+    if (module && (module==exp || module==expContent || module==drag || module==rsz || module==rszf))
+        return nil;
+    return @"C18GlassGrid.L0";
+}
+
+static void C18GlassDetachGroupForModule(id module) {
+    if (![module isKindOfClass:UIView.class]) return;
+    UIView *mod=(UIView *)module;
+    UIView *content=C18FiveObject(mod,sel_registerName("contentView"));
+    for (C18GlassBinding *b in bindings.allObjects) {
+        UIView *a=b.anchor;
+        if (!a) continue;
+        if (b.module==mod || b.module==content || [a isDescendantOfView:mod] ||
+            ([content isKindOfClass:UIView.class] && [a isDescendantOfView:content])) {
+            b.glass.glassBackdropGroupName=nil;
+        }
+    }
+}
+
 void C18GlassRefreshModules(id shell) {
     if (!NSThread.isMainThread || !shell || shell!=C18FiveLiveShell() || refreshing) return;
     id list=C18FiveObject(shell,sel_registerName("moduleViews"));
@@ -658,12 +817,21 @@ void C18GlassRefreshModules(id shell) {
         if ([expanded isKindOfClass:UIView.class] && [modules indexOfObjectIdenticalTo:expanded]==NSNotFound)
             [modules addObject:expanded];
         UIView *shellRoot=C18GlassIvar(shell,"_root");
-        const char *transient[]={"_dragView","_resizeView","_resizeFinishView"};
-        for (NSUInteger i=0;i<sizeof(transient)/sizeof(*transient);i++) {
-            id view=C18GlassIvar(shell,transient[i]);
-            if ([view isKindOfClass:UIView.class] && [modules indexOfObjectIdenticalTo:view]==NSNotFound)
+        UIView *dragV=C18GlassIvar(shell,"_dragView");
+        UIView *resizeV=C18GlassIvar(shell,"_resizeView");
+        UIView *resizeFinV=C18GlassIvar(shell,"_resizeFinishView");
+        c18RefreshExpanded=[expanded isKindOfClass:UIView.class] ? expanded : nil;
+        c18RefreshDrag=[dragV isKindOfClass:UIView.class] ? dragV : nil;
+        c18RefreshResize=[resizeV isKindOfClass:UIView.class] ? resizeV : nil;
+        c18RefreshResizeFinish=[resizeFinV isKindOfClass:UIView.class] ? resizeFinV : nil;
+        c18RefreshSnapshotActive=YES;
+        UIView *transientViews[3]={c18RefreshDrag,c18RefreshResize,c18RefreshResizeFinish};
+        for (NSUInteger i=0;i<3;i++) {
+            UIView *view=transientViews[i];
+            if (view && [modules indexOfObjectIdenticalTo:view]==NSNotFound)
                 [modules addObject:view];
         }
+        BOOL shellEditing=c18EditHandlePositions.count>0 || C18FiveBool(shell,sel_registerName("isEditing"));
         for (UIView *wrapper in modules) {
             if (![wrapper isKindOfClass:UIView.class]) continue;
             // Also cover outlines already attached before our window hook ran.
@@ -689,7 +857,9 @@ void C18GlassRefreshModules(id shell) {
         }
         C18GlassVisitPanels(shell,shellRoot,seen);
         // Resolve the current painted page edge only after tile/media binding.
-        for (UIView *wrapper in modules) C18GlassAlignEditHandle(wrapper);
+        if (shellEditing) {
+            for (UIView *wrapper in modules) C18GlassAlignEditHandle(wrapper);
+        }
         for (C18GlassBinding *b in bindings.allObjects) {
             if (!b.anchor) { C18GlassDetach(b); continue; }
             if ([seen containsObject:b.anchor]) continue;
@@ -704,6 +874,8 @@ void C18GlassRefreshModules(id shell) {
             C18GlassDetach(b);
         }
     } @finally {
+        c18RefreshSnapshotActive=NO;
+        c18RefreshExpanded=c18RefreshDrag=c18RefreshResize=c18RefreshResizeFinish=nil;
         [CATransaction commit];
         refreshing=NO;
     }
@@ -711,6 +883,8 @@ void C18GlassRefreshModules(id shell) {
 void C18GlassEndPresentation(void) {
     C18MediaStop();
     C18SliderStopObserving();
+    c18RefreshCoalesceGen++;
+    pendingCoalesced=NO;
     // Called before native dismiss cleanup. Defer detach one main-queue turn;
     // if a new presentation already began, keep the same live bindings.
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -734,11 +908,28 @@ static void C18GlassQueueRefresh(void) {
         if (shell && generation==C18FivePresentationGeneration()) C18GlassRefreshModules(shell);
     });
 }
+// Coalesce high-frequency layoutSubviews / async raster readiness callbacks
+// (e.g. screen-recording badge pulse, uptime 1s ticks, 25 cold mounts) so
+// full Control Center hierarchy walks never run back-to-back on every frame.
+static void C18GlassQueueCoalescedRefresh(void) {
+    if (!NSThread.isMainThread || pending || pendingCoalesced || refreshing || !C18FiveIsPresented()) return;
+    pendingCoalesced=YES;
+    const NSUInteger generation=C18FivePresentationGeneration();
+    const NSUInteger coalesceGen=c18RefreshCoalesceGen;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_MSEC),
+                   dispatch_get_main_queue(), ^{
+        if (coalesceGen!=c18RefreshCoalesceGen) return;
+        pendingCoalesced=NO;
+        if (pending || refreshing) return;
+        id shell=C18FiveLiveShell();
+        if (shell && generation==C18FivePresentationGeneration()) C18GlassRefreshModules(shell);
+    });
+}
 #define C18_GLASS_LAYOUT(N) \
     static IMP c18Original##N; \
     static void c18Layout##N(id view, SEL cmd) { \
         if (c18Original##N) ((void(*)(id,SEL))c18Original##N)(view,cmd); \
-        C18GlassQueueRefresh(); \
+        C18GlassQueueCoalescedRefresh(); \
     }
 static IMP c18Original0;
 static void c18Layout0(UIView *view,SEL cmd) {
@@ -755,19 +946,19 @@ static void c18Layout0(UIView *view,SEL cmd) {
         C18GlassAlignEditHandle(view);
         [CATransaction commit];
     }
-    C18GlassQueueRefresh();
+    C18GlassQueueCoalescedRefresh();
 }
 static IMP c18Original1;
 static void c18Layout1(id view, SEL cmd) {
     if (c18Original1) ((void(*)(id,SEL))c18Original1)(view,cmd);
     C18PillApplyConnectivityRadius(view);
-    C18GlassQueueRefresh();
+    C18GlassQueueCoalescedRefresh();
 }
 static IMP c18Original3;
 static void c18Layout3(id view, SEL cmd) {
     if (c18Original3) ((void(*)(id,SEL))c18Original3)(view,cmd);
     if (C18PillViewIsExpanded(view)) C18PillSyncSliders(view);
-    C18GlassQueueRefresh();
+    C18GlassQueueCoalescedRefresh();
 }
 static IMP c18Original2;
 static void c18Layout2(id view,SEL cmd) {
@@ -784,7 +975,7 @@ static IMP c18Original4;
 static void c18Layout4(id view, SEL cmd) {
     if (c18Original4) ((void(*)(id,SEL))c18Original4)(view,cmd);
     C18PillApplyFocusRadius(view);
-    C18GlassQueueRefresh();
+    C18GlassQueueCoalescedRefresh();
 }
 C18_GLASS_LAYOUT(5)
 static IMP c18Original6;
@@ -796,7 +987,7 @@ static IMP c18Original7;
 static void c18Layout7(id view, SEL cmd) {
     C18PillPrepareTile(view);
     if (c18Original7) ((void(*)(id,SEL))c18Original7)(view,cmd);
-    C18GlassQueueRefresh();
+    C18GlassQueueCoalescedRefresh();
 }
 C18_GLASS_LAYOUT(8) C18_GLASS_LAYOUT(9) C18_GLASS_LAYOUT(10)
 #define C18_SLIDER_LAYOUT(N) \
@@ -824,6 +1015,7 @@ static void C18GlassRelayout(id shell,SEL cmd) {
 }
 static void C18GlassExpand(id shell,SEL cmd,id module) {
     // Arm before native setters execute inside the still-uncommitted animator.
+    C18GlassDetachGroupForModule(module);
     C18SliderBeginShellTransition(shell,module);
     if (expandOriginal) ((void(*)(id,SEL,id))expandOriginal)(shell,cmd,module);
     C18GlassRefreshLive();
@@ -936,6 +1128,7 @@ static void C18GlassDragFinished(id shell,SEL cmd,id module,BOOL cancelled) {
     C18GlassRefreshModules(shell);
 }
 static void C18GlassDragPress(id shell,SEL cmd,id module) {
+    C18GlassDetachGroupForModule(module);
     C18GlassRefreshModules(shell);
     if (dragPressOriginal) ((void(*)(id,SEL,id))dragPressOriginal)(shell,cmd,module);
     C18GlassRefreshModules(shell);
