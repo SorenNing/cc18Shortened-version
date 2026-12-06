@@ -194,6 +194,7 @@ PREFIX = r'''
 @end
 static TestShell *testShell;
 static id C18FiveLiveShell(void) { return testShell; }
+static CGFloat C18PillSliderCapsuleRadius(UIView *s, CGRect b, CGFloat r) { (void)s; (void)b; return r; }
 '''
 
 TESTS = r'''

@@ -123,7 +123,7 @@
     "tools/test_slider_clock_scope.py": "a2fdb3bf463ba59274936b10a5cbce8d65b198743d23e276aadcede502c32399",
     "tools/test_slider_geometry.py": "c245db3812af3f54ffc15a82887828d0dd49eee4a7a61ea80980c605b5fc4a9e",
     "tools/test_slider_ownership.py": "81f11faa2ca9487e5ee9b754d0a3f3d48c84493b0e9530e8785d157eccfb9337",
-    "tools/test_slider_transition.py": "7e849861e749fd3fed3e828e61bcee815a295a2ea5fd7b926e7ef19f84873503",
+    "tools/test_slider_transition.py": "e7400cccd3b7a20a5c7447951e82f6daaf2a9440bd4aa619654e6150bda167aa",
     "tools/test_transition_raster.py": "60ed80b183136dbc1ded8973b14c1ebb8820115e85c3dfd4a259a5a5e8c5bfee",
     "tools/verify_delivery.py": "e0f626e733943d68728375cf517f186051456dbc4c2d5f74dc3a8921ee10f936"
   },
