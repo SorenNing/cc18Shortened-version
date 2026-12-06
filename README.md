@@ -1,6 +1,16 @@
-# CC18 八模块版 · 1.0.28 滑杆白填充原生 CoreAnimation 时钟蒙版（零滞后零抖动）
+# CC18 八模块版 · 1.0.29 亮度/音量滑杆玻璃底座与白填充 50% 半圆角完全同源
 
 独立仓库 `SorenNing/cc18Shortened-version`，以软件源 1.0 的 79 文件快照为基线，不含已撤回的圆角滑块测试版。原核心仍由 `Vendor/baseline-*.deb` 提供。
+
+## 1.0.29 修复音量/亮度滑杆玻璃底座停留在原生 35% 圆角、收起与稳态露灰角
+
+- **根因**：
+  1. `setContinuousSliderCornerRadius:` 实际定义在 `CCUIContinuousSliderView` 而非父类 `CCUIBaseSliderView`，旧钩子未装上导致展开/收起时系统原生 35% 圆角未被拦截；
+  2. 音量滑杆 `MRUContinuousSliderView` 背景材质为 `_materialView`（`binding.anchor`）而非 `_backgroundView`，旧代码未同步其圆角，且 `C18GlassView` 仍直接跟随 `anchor.layer.cornerRadius`（35%），导致玻璃底座 35% 与白填充 50% 半圆角错位、底部左右露灰角。
+- **修复**：
+  - `C18GlassPillRadius.inc` & `C18GlassSlider.inc`：将 `setContinuousSliderCornerRadius:`、布局与弹性钩子补齐至 `CCUIContinuousSliderView`，同时识别并同步 `MRUContinuousSliderView._materialView` 与 `binding.anchor`；
+  - `C18SliderAnimation.h`、`C18GlassNativeClock.inc`、`C18SliderClock.inc`、`C18GlassHost.m`：为胶囊滑杆引入 `C18SliderAnimationCapsuleRadius` 与 `C18PillSliderCapsuleRadius`，将 `C18GlassView` 稳态与 120Hz 弹簧动画圆角统一锁死为 `0.5 × shortSide`（与白填充蒙版同公式），彻底杜绝任何一帧出现玻璃 35% vs 白填充 50% 的错位；
+  - `tools/test_fill_mask_clock.py` 扩展至 8 组真实 macOS `QuartzCore` 弹簧场景，新增原生 `anchor.cornerRadius = 35%` 干扰下玻璃本体与白填充圆角差 `< 1e-3 pt` 断言。
 
 ## 1.0.28 亮度/音量滑杆白填充底部抖动与展开/收起错位根治（原生 CA 时钟蒙版）
 

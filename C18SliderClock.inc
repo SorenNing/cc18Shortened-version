@@ -46,6 +46,7 @@ static BOOL C18SliderNativeClockSync(UIView *slider, C18SliderSelection *selecti
     UIView *host=binding.inside ? anchor : anchor.superview;
     CGRect bounds=source.bounds;
     CGFloat radius=source.cornerRadius>0 ? source.cornerRadius : C18GlassNativeRadius(anchor);
+    radius=C18PillSliderCapsuleRadius(slider,bounds,radius);
     __block BOOL valid=c18SliderNativeClockAvailable && glass && binding.sliderOwner==slider && clock.slider==slider && clock.source==source &&
         binding.module && C18SliderCanFollowAnchor(slider,anchor) && host &&
         source.superlayer==anchor.superview.layer && C18GlassFiniteRect(bounds) &&
@@ -179,10 +180,12 @@ static void C18SliderClockAdded(CALayer *source,CAAnimation *animation,NSString 
         // supported by the inside paint path. Never double-apply it or guess.
         BOOL supported=clock.validGeometry && key.length && !(binding.inside &&
             C18SliderAnimationContainsPath(animation,@"sublayerTransform"));
-        if (supported) supported=[binding.glass copyNativeClockAnimation:animation forKey:key fromLayer:source inside:binding.inside];
+        BOOL capsule=C18PillSliderShouldBeCapsule(clock.slider);
+        if (supported) supported=[binding.glass copyNativeClockAnimation:animation forKey:key fromLayer:source inside:binding.inside capsuleRadius:capsule];
         if (supported) {
             NSMutableDictionary *base=[NSMutableDictionary dictionary];
             C18SliderClockCaptureModel(animation,source,base);
+            if (capsule) [base removeObjectForKey:@"cornerRadius"];
             clock.modelBaselines[key]=base;
             [clock.blockedKeys removeObject:key]; [clock.mirroredKeys addObject:key];
             binding.geometrySynchronized=clock.validGeometry && !clock.blockedKeys.count && !clock.blockedUnnamed;

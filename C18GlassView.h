@@ -34,6 +34,9 @@ API_AVAILABLE(ios(13.0))
 - (BOOL)prepareNativeClockBounds:(CGRect)bounds radius:(CGFloat)radius;
 - (BOOL)copyNativeClockAnimation:(CAAnimation *)animation forKey:(NSString *)key
                       fromLayer:(CALayer *)source inside:(BOOL)inside;
+- (BOOL)copyNativeClockAnimation:(CAAnimation *)animation forKey:(NSString *)key
+                      fromLayer:(CALayer *)source inside:(BOOL)inside
+                  capsuleRadius:(BOOL)capsuleRadius;
 - (void)removeNativeClockAnimationForKey:(NSString *)key;
 - (void)removeAllNativeClockAnimations;
 

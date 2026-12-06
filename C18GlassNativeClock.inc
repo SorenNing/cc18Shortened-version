@@ -36,7 +36,20 @@ static BOOL C18NativeClockFullSublayer(CALayer *sub, CALayer *parent) {
 
 - (BOOL)copyNativeClockAnimation:(CAAnimation *)animation forKey:(NSString *)key
                       fromLayer:(CALayer *)source inside:(BOOL)inside {
+    return [self copyNativeClockAnimation:animation forKey:key fromLayer:source inside:inside capsuleRadius:NO];
+}
+
+- (BOOL)copyNativeClockAnimation:(CAAnimation *)animation forKey:(NSString *)key
+                      fromLayer:(CALayer *)source inside:(BOOL)inside
+                  capsuleRadius:(BOOL)capsuleRadius {
     if (!key.length || !source || !_installedRaster || !self.ready) return NO;
+    // For capsule sliders, ignore standalone native cornerRadius animations
+    // (which can carry iOS's 35% radius) so body cornerRadius stays locked to
+    // 0.5 * shortSide of bounds in exact lockstep with the white fill mask.
+    if (capsuleRadius && [animation isKindOfClass:CAPropertyAnimation.class] &&
+        [((CAPropertyAnimation *)animation).keyPath isEqual:@"cornerRadius"]) {
+        return YES;
+    }
     NSMutableArray<CALayer *> *layers=[NSMutableArray array];
     NSMutableArray<CAAnimation *> *animations=[NSMutableArray array];
     NSMutableArray<NSString *> *keys=[NSMutableArray array];
@@ -71,7 +84,9 @@ static BOOL C18NativeClockFullSublayer(CALayer *sub, CALayer *parent) {
         if (center) { [layers addObject:layer]; [animations addObject:center];
             [keys addObject:C18NativeClockKey(key,@"center")]; }
         if (i<bodies.count) {
-            CAAnimation *radius=C18SliderMapAnimation(animation,C18SliderAnimationRadius,0,C18BodyInset,source,&supported);
+            CAAnimation *radius=C18SliderMapAnimation(animation,
+                capsuleRadius ? C18SliderAnimationCapsuleRadius : C18SliderAnimationRadius,
+                0,C18BodyInset,source,&supported);
             if (!supported) return NO;
             if (radius) { [layers addObject:layer]; [animations addObject:radius];
                 [keys addObject:C18NativeClockKey(key,@"radius")]; }

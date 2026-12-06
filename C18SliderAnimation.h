@@ -7,7 +7,7 @@
 
 typedef NS_ENUM(NSUInteger,C18SliderAnimationTarget) {
     C18SliderAnimationRoot,C18SliderAnimationBounds,C18SliderAnimationCenter,
-    C18SliderAnimationZeroCenter,C18SliderAnimationRadius
+    C18SliderAnimationZeroCenter,C18SliderAnimationRadius,C18SliderAnimationCapsuleRadius
 };
 static inline BOOL C18SliderAnimationHasGeometry(CAAnimation *a) {
     if ([a isKindOfClass:CAAnimationGroup.class]) {
@@ -193,8 +193,15 @@ static inline CAAnimation *C18SliderMapAnimationDepth(CAAnimation *a,C18SliderAn
     // A child's bounds/center are unaffected by a root position/transform.
     if (![key isEqual:@"cornerRadius"] && ![key isEqual:@"bounds"] && ![key hasPrefix:@"bounds."]) return nil;
     if (!C18SliderAnimationDimensions(key)) { *supported=NO;return nil; }
+    BOOL widthIsShort=(native.bounds.size.width<=native.bounds.size.height);
+    if (target==C18SliderAnimationCapsuleRadius) {
+        BOOL affectsShort=[key isEqual:@"bounds"] || [key isEqual:@"bounds.size"] ||
+            (widthIsShort ? [key isEqual:@"bounds.size.width"] : [key isEqual:@"bounds.size.height"]);
+        if (!affectsShort) return nil;
+    }
     CGFloat zero[4]={0},probe[4]={0};NSUInteger count=0;
-    NSString *mappedKey=C18SliderAnimationMapVector(key,target,zero,probe,&count);
+    NSString *mappedKey=(target==C18SliderAnimationCapsuleRadius) ? @"cornerRadius" :
+        C18SliderAnimationMapVector(key,target,zero,probe,&count);
     if (!mappedKey) return nil;
     if (property.valueFunction) { *supported=NO;return nil; }
     CGFloat base[4]={0};
@@ -215,6 +222,7 @@ static inline CAAnimation *C18SliderMapAnimationDepth(CAAnimation *a,C18SliderAn
     } else { *supported=NO;return nil; }
     NSMutableArray *mapped=[NSMutableArray array];
     CGFloat radiusFrom=0, radiusTo=0;
+    CGFloat modelShort=widthIsShort ? native.bounds.size.width : native.bounds.size.height;
     for (NSUInteger idx=0; idx<values.count; idx++) {
         id v=values[idx];
         CGFloat input[4]={0},output[4]={0};
@@ -226,11 +234,21 @@ static inline CAAnimation *C18SliderMapAnimationDepth(CAAnimation *a,C18SliderAn
             if (absolute<radiusInset || !isfinite(absolute)) { *supported=NO;return nil; }
         }
         if (!property.additive) for(NSUInteger i=0;i<C18SliderAnimationDimensions(key);i++)input[i]-=base[i];
-        C18SliderAnimationMapVector(key,target,input,output,&count);
+        if (target==C18SliderAnimationCapsuleRadius) {
+            CGFloat dShort=[key isEqual:@"bounds"] ? (widthIsShort ? input[2] : input[3]) :
+                           [key isEqual:@"bounds.size"] ? (widthIsShort ? input[0] : input[1]) : input[0];
+            CGFloat absR=(modelShort+dShort)*0.5;
+            if (!isfinite(absR) || absR<radiusInset) { *supported=NO;return nil; }
+            if (idx==0) radiusFrom=absR;
+            radiusTo=absR;
+            output[0]=dShort*0.5; count=1;
+        } else {
+            C18SliderAnimationMapVector(key,target,input,output,&count);
+        }
         for(NSUInteger i=0;i<count;i++)if(!isfinite(output[i])) { *supported=NO;return nil; }
         [mapped addObject:C18SliderAnimationValue(output,count,mappedKey)];
     }
-    if (target==C18SliderAnimationRadius) {
+    if (target==C18SliderAnimationRadius || target==C18SliderAnimationCapsuleRadius) {
         if (property.cumulative) { *supported=NO;return nil; }
         if ([a isKindOfClass:CASpringAnimation.class] &&
             !C18SliderSpringRadiusSafe((CASpringAnimation *)a,radiusFrom,radiusTo,radiusInset)) {

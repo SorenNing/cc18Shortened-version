@@ -223,6 +223,15 @@ static BOOL C18PillSliderShouldBeCapsule(UIView *slider) {
     return YES;
 }
 
+static CGFloat C18PillSliderCapsuleRadius(UIView *slider, CGRect bounds, CGFloat nativeRadius) {
+    if (slider && C18PillSliderShouldBeCapsule(slider) &&
+        C18GlassFiniteRect(bounds) &&
+        MAX(bounds.size.width, bounds.size.height) >= MIN(bounds.size.width, bounds.size.height) * 1.15) {
+        return MIN(bounds.size.width, bounds.size.height) * 0.5;
+    }
+    return nativeRadius;
+}
+
 static char c18PillFillMaskKey;
 static char c18FillMaskLayerStatesKey;
 
@@ -687,9 +696,18 @@ static BOOL C18PillSliderIsAnimating(UIView *slider, UIView *refView, UIView *fi
            (fill && fill != slider && C18GlassChainInFlight(fill));
 }
 
-// Keep background layer circular; clip white fill strictly via full-slider capsule mask.
+// Keep background layer & anchor material circular; clip white fill strictly via native CA mask.
 static void C18PillApplySliderFillRadius(UIView *slider, CGFloat radius, BOOL withoutAnimation) {
     if (!slider || !isfinite(radius) || radius <= 0) return;
+    void (^applyTrack)(UIView *) = ^(UIView *v) {
+        if (![v isKindOfClass:UIView.class]) return;
+        v.layer.cornerCurve = kCACornerCurveCircular;
+        if (![v.layer animationForKey:@"cornerRadius"] && C18GlassFiniteRect(v.bounds)) {
+            CGFloat vMax = MIN(v.bounds.size.width, v.bounds.size.height) * 0.5;
+            CGFloat vR = (vMax > 0 && radius > vMax && ![v.layer animationForKey:@"bounds"]) ? vMax : radius;
+            if (fabs(v.layer.cornerRadius - vR) > 0.25) v.layer.cornerRadius = vR;
+        }
+    };
     void (^apply)(void) = ^{
         slider.layer.cornerCurve = kCACornerCurveCircular;
         if (slider.layer.cornerRadius > 0 && ![slider.layer animationForKey:@"cornerRadius"] &&
@@ -697,14 +715,9 @@ static void C18PillApplySliderFillRadius(UIView *slider, CGFloat radius, BOOL wi
             slider.layer.cornerRadius = radius;
         }
         UIView *bg = C18SliderCurrentBackground(slider);
-        if ([bg isKindOfClass:UIView.class]) {
-            bg.layer.cornerCurve = kCACornerCurveCircular;
-            if (![bg.layer animationForKey:@"cornerRadius"] && C18GlassFiniteRect(bg.bounds)) {
-                CGFloat bgMax = MIN(bg.bounds.size.width, bg.bounds.size.height) * 0.5;
-                CGFloat bgR = (bgMax > 0 && radius > bgMax && ![bg.layer animationForKey:@"bounds"]) ? bgMax : radius;
-                if (fabs(bg.layer.cornerRadius - bgR) > 0.25) bg.layer.cornerRadius = bgR;
-            }
-        }
+        applyTrack(bg);
+        UIView *ref = C18PillSliderReferenceView(slider);
+        if (ref && ref != slider && ref != bg) applyTrack(ref);
     };
     if (withoutAnimation) {
         [UIView performWithoutAnimation:^{
@@ -834,7 +847,7 @@ static void C18GlassInstallPillRadius(void) {
         installed[2] = YES;
         MSHookMessageEx(focCls, focSel, (IMP)C18PillFocusUpdateRadius, &c18PillFocusRadiusOriginal);
     }
-    Class sldCls = objc_getClass("CCUIBaseSliderView");
+    Class sldCls = objc_getClass("CCUIContinuousSliderView") ?: objc_getClass("CCUIBaseSliderView");
     SEL sldSel = sel_registerName("setContinuousSliderCornerRadius:");
     if (!installed[3] && C18HookCanInstall(sldCls, sldSel, "v", @[@"d"])) {
         installed[3] = YES;

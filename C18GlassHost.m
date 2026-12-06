@@ -137,6 +137,8 @@ static BOOL C18SliderObservedAnchor(UIView *anchor);
 static BOOL C18MediaAlign(C18GlassBinding *binding);
 static void C18PillApplyConnectivityRadius(UIView *view);
 static void C18PillApplyNowPlayingRadius(UIView *view);
+static BOOL C18PillSliderShouldBeCapsule(UIView *slider);
+static CGFloat C18PillSliderCapsuleRadius(UIView *slider, CGRect bounds, CGFloat nativeRadius);
 static void C18PillSyncSliderView(UIView *slider);
 static void C18PillUpdateSliderFillMask(UIView *slider, BOOL usePresentation);
 static BOOL C18FillMaskHasLayerHook(CALayer *layer);
@@ -393,6 +395,19 @@ static void C18GlassBind(UIView *anchor, UIView *module, BOOL replace, BOOL insi
     }
     CGFloat nativeRadius=corner;
     if (nativeRadius<=0) nativeRadius=C18GlassNativeRadius(anchor);
+    if (b.sliderOwner || b.sliderTrack) {
+        UIView *sliderOwner=b.sliderOwner;
+        if (!sliderOwner) {
+            for (UIView *p=anchor.superview; p; p=p.superview) {
+                if (C18GlassSliderView(p) || C18GlassIs(p,"MRUContinuousSliderView")) { sliderOwner=p; break; }
+                if (p==module) break;
+            }
+        }
+        if (sliderOwner && C18PillSliderShouldBeCapsule(sliderOwner)) {
+            nativeRadius=C18PillSliderCapsuleRadius(sliderOwner,anchor.bounds,nativeRadius);
+            b.glass.glassContinuousCorners=NO;
+        }
+    }
     b.glass.glassCornerRadius=nativeRadius;
     C18GlassApplyVisibility(b);
 }

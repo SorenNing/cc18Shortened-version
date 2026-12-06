@@ -60,6 +60,7 @@ static UIView *C18SliderCurrentBackground(UIView *slider) {
     if (!C18SliderWithin(glyph,slider) || glyph==slider) glyph=nil;
     UIView *background=C18FiveObject(slider,sel_registerName("backgroundView"));
     if (!C18SliderOnTrack(background,slider,fill,glyph)) background=C18GlassIvar(slider,"_backgroundView");
+    if (!C18SliderOnTrack(background,slider,fill,glyph)) background=C18GlassIvar(slider,"_materialView");
     return C18SliderOnTrack(background,slider,fill,glyph) ? background : nil;
 }
 
@@ -255,6 +256,7 @@ static BOOL C18SliderAlignLayer(UIView *slider, C18SliderSelection *selection, B
     if (valid) valid=C18SliderRehomeGlass(binding,anchor);
     if (valid) {
         CGRect geometry=binding.inside ? (CGRect){CGPointZero,bounds.size} : bounds;
+        radius=C18PillSliderCapsuleRadius(slider,geometry,radius);
         if (livePresentation) {
             if (!CGRectEqualToRect(glass.bounds,geometry) || fabs(glass.glassCornerRadius-radius)>=0.01 || !glass.ready) {
                 selection.followingGeometry=YES;
@@ -550,9 +552,9 @@ static void C18SliderBeginShellTransition(id shell,id module) {
     C18SliderRefreshOwner(owner);
 }
 
-static IMP c18SliderLayoutOriginal[2];
-static IMP c18SliderFluidOriginal[2];
-static IMP c18SliderElasticOriginal[2];
+static IMP c18SliderLayoutOriginal[3];
+static IMP c18SliderFluidOriginal[3];
+static IMP c18SliderElasticOriginal[3];
 
 static void C18SliderSyncHook(UIView *slider) {
     if (!NSThread.isMainThread || !slider.window) return;
@@ -586,30 +588,35 @@ static void C18SliderElastic##I(id self, SEL cmd) { \
 }
 C18_SLIDER_CLASS_HOOKS(0)
 C18_SLIDER_CLASS_HOOKS(1)
+C18_SLIDER_CLASS_HOOKS(2)
 #undef C18_SLIDER_CLASS_HOOKS
 
 static void C18GlassInstallSliders(void) {
     C18SliderInstallNativeClock();
-    static BOOL installed[2][3];
-    const char *classes[2]={"CCUIBaseSliderView","MRUContinuousSliderView"};
-    const IMP layoutHooks[2]={(IMP)C18SliderLayout0,(IMP)C18SliderLayout1};
-    const IMP fluidHooks[2]={(IMP)C18SliderFluid0,(IMP)C18SliderFluid1};
-    const IMP elasticHooks[2]={(IMP)C18SliderElastic0,(IMP)C18SliderElastic1};
+    static BOOL installed[3][3];
+    const char *classes[3]={"CCUIBaseSliderView","CCUIContinuousSliderView","MRUContinuousSliderView"};
+    const IMP layoutHooks[3]={(IMP)C18SliderLayout0,(IMP)C18SliderLayout1,(IMP)C18SliderLayout2};
+    const IMP fluidHooks[3]={(IMP)C18SliderFluid0,(IMP)C18SliderFluid1,(IMP)C18SliderFluid2};
+    const IMP elasticHooks[3]={(IMP)C18SliderElastic0,(IMP)C18SliderElastic1,(IMP)C18SliderElastic2};
     SEL layoutSel=@selector(layoutSubviews);
     SEL fluidSel=sel_registerName("_handleFluidSliderInteractionUpdate:");
     SEL elasticSel=sel_registerName("layoutElasticContentViews");
-    for (NSUInteger i=0;i<2;i++) {
+    for (NSUInteger i=0;i<3;i++) {
         Class cls=objc_getClass(classes[i]);
         if (!cls) continue;
-        if (!installed[i][0] && C18HookCanInstall(cls,layoutSel,"v",@[])) {
+        Class sup=class_getSuperclass(cls);
+        if (!installed[i][0] && C18HookCanInstall(cls,layoutSel,"v",@[]) &&
+            (!sup || class_getInstanceMethod(cls,layoutSel)!=class_getInstanceMethod(sup,layoutSel))) {
             installed[i][0]=YES;
             MSHookMessageEx(cls,layoutSel,layoutHooks[i],&c18SliderLayoutOriginal[i]);
         }
-        if (!installed[i][1] && C18HookCanInstall(cls,fluidSel,"v",@[@"@"])) {
+        if (!installed[i][1] && C18HookCanInstall(cls,fluidSel,"v",@[@"@"]) &&
+            (!sup || class_getInstanceMethod(cls,fluidSel)!=class_getInstanceMethod(sup,fluidSel))) {
             installed[i][1]=YES;
             MSHookMessageEx(cls,fluidSel,fluidHooks[i],&c18SliderFluidOriginal[i]);
         }
-        if (!installed[i][2] && C18HookCanInstall(cls,elasticSel,"v",@[])) {
+        if (!installed[i][2] && C18HookCanInstall(cls,elasticSel,"v",@[]) &&
+            (!sup || class_getInstanceMethod(cls,elasticSel)!=class_getInstanceMethod(sup,elasticSel))) {
             installed[i][2]=YES;
             MSHookMessageEx(cls,elasticSel,elasticHooks[i],&c18SliderElasticOriginal[i]);
         }

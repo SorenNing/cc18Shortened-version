@@ -245,7 +245,64 @@ int main(void) {
             [host removeFromSuperlayer];
         }
 
-        printf("FILL_MASK_REAL_CA_CLOCK_OK scenarios=7 checks=%u max_geom_pt=%.6f max_radius_pt=%.6f\n",
+        // 6) Glass body vs fill mask cornerRadius lockstep during collapse even when
+        //    native anchor.layer.cornerRadius attempts to animate to 35% (25pt)!
+        {
+            CALayer *host = [CALayer layer]; host.speed = 0; host.frame = CGRectMake(0, 0, 500, 500);
+            [root addSublayer:host];
+            CGRect rFrom = CGRectMake(0,0,140,360), rTo = CGRectMake(0,0,70,150);
+            CGPoint pFrom = CGPointMake(200,250), pTo = CGPointMake(300,320);
+            CGRect fFrom = CGRectMake(0,0,140,187.2), fTo = CGRectMake(0,0,70,78);
+            CGPoint fpFrom = CGPointMake(200,336.4), fpTo = CGPointMake(300,356);
+
+            CALayer *anchor = [CALayer layer]; anchor.bounds = rTo; anchor.position = pTo; anchor.cornerRadius = 24.5; // native 35%!
+            CALayer *glassBody = [CALayer layer];
+            glassBody.bounds = CGRectInset(rTo, C18FillMaskBodyInset, C18FillMaskBodyInset);
+            glassBody.position = pTo;
+            glassBody.cornerRadius = (70.0 - 2*C18FillMaskBodyInset) * 0.5;
+            CALayer *fill = [CALayer layer]; fill.bounds = fTo; fill.position = fpTo;
+            CALayer *mask = [CALayer layer]; fill.mask = mask;
+            [host addSublayer:anchor]; [host addSublayer:glassBody]; [host addSublayer:fill];
+            CHECK(C18FillMaskSyncGeometry(mask, anchor, fill, C18FillMaskRoleSibling, NO));
+
+            CASpringAnimation *ab = makeSpring(@"bounds", [NSValue valueWithBytes:&rFrom objCType:@encode(CGRect)], [NSValue valueWithBytes:&rTo objCType:@encode(CGRect)], NO, 1, 240, 26);
+            CASpringAnimation *ap = makeSpring(@"position", [NSValue valueWithBytes:&pFrom objCType:@encode(CGPoint)], [NSValue valueWithBytes:&pTo objCType:@encode(CGPoint)], NO, 1, 240, 26);
+            CASpringAnimation *fb = makeSpring(@"bounds", [NSValue valueWithBytes:&fFrom objCType:@encode(CGRect)], [NSValue valueWithBytes:&fTo objCType:@encode(CGRect)], NO, 1, 240, 26);
+            CASpringAnimation *fp = makeSpring(@"position", [NSValue valueWithBytes:&fpFrom objCType:@encode(CGPoint)], [NSValue valueWithBytes:&fpTo objCType:@encode(CGPoint)], NO, 1, 240, 26);
+            [anchor addAnimation:ab forKey:@"bounds"];
+            [anchor addAnimation:ap forKey:@"position"];
+            [fill addAnimation:fb forKey:@"bounds"];
+            [fill addAnimation:fp forKey:@"position"];
+
+            // Mirror glassBody via C18SliderAnimationCapsuleRadius (same as C18GlassNativeClock.inc)
+            BOOL ok1 = YES, ok2 = YES, ok3 = YES;
+            CAAnimation *gb = C18SliderMapAnimation(ab, C18SliderAnimationBounds, -C18FillMaskBodyInset, 0, anchor, &ok1);
+            CAAnimation *gr = C18SliderMapAnimation(ab, C18SliderAnimationCapsuleRadius, 0, C18FillMaskBodyInset, anchor, &ok2);
+            CAAnimation *gp = C18SliderMapAnimation(ap, C18SliderAnimationRoot, 0, 0, anchor, &ok3);
+            CHECK(ok1 && ok2 && ok3 && gb && gr && gp);
+            [glassBody addAnimation:gb forKey:@"gb"];
+            [glassBody addAnimation:gr forKey:@"gr"];
+            [glassBody addAnimation:gp forKey:@"gp"];
+
+            // Mirror fill mask via C18FillMaskMapAnimation
+            addMirrored(mask, ab, anchor, NO, C18FillMaskRoleSibling, @"bounds");
+            addMirrored(mask, ap, anchor, NO, C18FillMaskRoleSibling, @"position");
+            addMirrored(mask, fb, fill, YES, C18FillMaskRoleSibling, @"bounds");
+            addMirrored(mask, fp, fill, YES, C18FillMaskRoleSibling, @"position");
+
+            for (int i = 0; i <= 24; i++) {
+                double t = (ab.duration * i) / 24;
+                [CATransaction begin]; [CATransaction setDisableActions:YES]; host.timeOffset = t; [CATransaction commit]; [CATransaction flush];
+                CALayer *gbp = glassBody.presentationLayer, *mp = mask.presentationLayer;
+                CHECK(gbp && mp);
+                double rDiff = fabs(gbp.cornerRadius - mp.cornerRadius);
+                CHECK(rDiff < 1e-3);
+                overallRad = fmax(overallRad, rDiff);
+            }
+            [host removeFromSuperlayer];
+        }
+
+        printf("FILL_MASK_REAL_CA_CLOCK_OK scenarios=8 checks=%u max_geom_pt=%.6f max_radius_pt=%.6f\n",
                checks, overallGeom, overallRad);
         return 0;
     }

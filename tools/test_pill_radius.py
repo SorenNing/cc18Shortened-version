@@ -94,6 +94,9 @@ assert 'C18PillSyncSliderView(slider);' in slider_inc
 assert 'static BOOL installed[5];' in inc
 for sel in ('_cornerRadius', 'compactRadius', '_updateBackgroundRadius', 'setContinuousSliderCornerRadius:'):
     assert f'"{sel}"' in inc
+assert 'CCUIContinuousSliderView' in inc
+assert 'C18PillSliderCapsuleRadius' in inc
+assert 'C18SliderAnimationCapsuleRadius' in (ROOT / 'C18SliderAnimation.h').read_text()
 assert 'MRUContinuousSliderView' in inc
 assert 'valueIndicatorClippingView' in inc
 assert 'kCACornerCurveCircular' in inc
