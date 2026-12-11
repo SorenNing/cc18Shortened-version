@@ -1,6 +1,15 @@
-# CC18 八模块版 · 1.0.31 零画质变动 GPU/合成器/主线程深度降耗（录屏与常规流畅优化）
+# CC18 八模块版 · 1.0.32 修复 iOS 16 双卡状态栏收起与下拉下沉错位
 
 独立仓库 `SorenNing/cc18Shortened-version`，以软件源 1.0 的 79 文件快照为基线，不含已撤回的圆角滑块测试版。原核心仍由 `Vendor/baseline-*.deb` 提供。
+
+## 1.0.32 修复 iOS 16 双卡状态栏收起与下拉右侧（信号/Wi-Fi/电池）下沉错位
+
+针对上游闭源 `ControlCenter18.dylib` 在 `CCUIStatusBar -layoutSubviews`（`0x00008a4c`）未区分 iOS 大版本、无条件对 `_compactTrailingStatusBar.center.y` 叠加 `_verticalSecondaryServiceDelta * (1 - p)` 导致 iOS 16 双卡设备在控制中心刚下拉与收起后 ~3 秒内右侧状态栏整块下沉 `+23~25pt` 压住应用导航栏的问题，在不改动闭源核心二进制的前提下，于伴随库新增独立修复模块 `C18StatusBarFix.m`：
+
+- **严格限定 iOS 16 + SpringBoard + `ControlCenter18.dylib` 启用态**（`C18SBIsIOS16SpringBoard` / `C18SBControlCenter18Enabled`）：通过 `NSProcessInfo.operatingSystemVersion.majorVersion == 16`、`com.apple.springboard`、`C18Shell` 及 `dlsym("C18TweakEnabled")`（回退读 `com.evgeniy558.controlcenter18/Enabled`）精准限定生效范围，iOS 17+ 与单卡设备（`_verticalSecondaryServiceDelta <= 0`）零干预；
+- **精确同步转场进度并抵消多余下沉**（`C18SBStatusBarBatchHook` / `C18SBSlideUpBatchHook` / `C18SBStatusBarLayoutHook`）：在 `CCUIOverlayStatusBarPresentationProvider` 与 `CCUIOverlaySlideUpPresentationProvider` 的 `animationBatchForTransitionState:previousTransitionState:` 同步记录 `clampedPresentationProgress`，并在 `CCUIStatusBar -layoutSubviews` 结束后精确抵消 `delta * (1 - clamp(p, 0, 1))`；
+- **动画块防残留位移保护**（`C18SBUndoCompactTrailingShift`）：在 `0x8a4c` 于 UIKit 动画块内修改 `compact.center` 后同步清理其额外附着的 `"position"` 伪动画，保留原生合法位移动画，确保下拉、收起与 3 秒交还宿主状态栏全程无缝对齐无跳变；
+- **回归门禁**（`tools/test_status_bar_fix.py`、`tools/verify_delivery.py`）：新增 C 数值对消验证（72 组边界含 NaN/±inf/单双卡）、macOS QuartzCore 动画清理回归与双架构终包符号校验。
 
 ## 1.0.31 零画质变动 GPU / 合成器 / 主线程深度优化（根治录屏与滑屏掉帧、卡顿、发热）
 
