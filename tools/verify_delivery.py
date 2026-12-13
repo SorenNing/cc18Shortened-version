@@ -63,11 +63,7 @@ def verify():
                     assert struct.unpack_from('<3I',content,offset)==(0xfeedfacf,cpu,sub)
                     if name==folder+"C18ConnectivityFive.dylib":
                         part=content[offset:offset+size]
-                        for token in (b"C18GlassView", b"C18GlassRefreshModules", b"ControlCenterModuleBackground", b"C18SliderColorLease", b"_finishSourceMenu", b"previewForHighlightingMenuWithConfiguration:", b"previewForDismissingMenuWithConfiguration:", b"followTransitionBounds:radius:", b"C18StatusBarFixInstall", b"_verticalSecondaryServiceDelta", b"_compactTrailingStatusBar", b"c18NingIdleArtworkTapped:", b"IdleMusicBundleID"):
-                            assert token in part, (name, sub, token)
-                    if name==folder+"C18FourSettings.dylib":
-                        part=content[offset:offset+size]
-                        for token in (b"PSListItemsController", b"NingCC18IdleMusicApp", b"IdleMusicBundleID"):
+                        for token in (b"C18GlassView", b"C18GlassRefreshModules", b"ControlCenterModuleBackground", b"C18SliderColorLease", b"_finishSourceMenu", b"previewForHighlightingMenuWithConfiguration:", b"previewForDismissingMenuWithConfiguration:", b"followTransitionBounds:radius:", b"C18StatusBarFixInstall", b"_verticalSecondaryServiceDelta", b"_compactTrailingStatusBar"):
                             assert token in part, (name, sub, token)
                     subtypes.append(sub)
                 assert set(subtypes)=={0,0x80000002}, name
@@ -79,7 +75,7 @@ def verify():
                     expected=plistlib.loads((ROOT/'Resources/C18PowerHelper.entitlements').read_bytes())
                     assert all(actual.get(k)==v for k,v in expected.items()), 'Missing power helper entitlement'
                 programs.append({'name':name,'sha256':hashlib.sha256(content).hexdigest(),'subtypes':[hex(n) for n in subtypes],'codesign_strict_all_architectures':True})
-            report={'file':path.name,'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest(),'arch':arch,'programs':programs,'retained_modules':retained,'native_settings':settings,'sileo_icon':icon_report,'device_tested':False}
+            report={'file':path.name,'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest(),'arch':arch,'programs':programs,'retained_modules':retained,'enable_only_settings':settings,'sileo_icon':icon_report,'device_tested':False}
             reports.append(report)
             print('FINAL_PACKAGE_VERIFIED',json.dumps(report),flush=True)
     (ROOT/'build/package-validation.json').write_text(json.dumps(reports,indent=2)+'\n')
