@@ -7,6 +7,7 @@
 #import <stdatomic.h>
 #import "../C18HookRuntime.h"
 #import "C18EnableControl.h"
+#import "../C18MusicPreference.h"
 extern void MSHookMessageEx(Class,SEL,IMP,IMP *);
 @interface C18NativeSpecifier : NSObject
 + (id)groupSpecifierWithName:(NSString *)name;
@@ -15,11 +16,59 @@ extern void MSHookMessageEx(Class,SEL,IMP,IMP *);
 - (id)propertyForKey:(NSString *)key;
 - (NSString *)identifier;
 - (NSInteger)cellType;
+- (void)setValues:(NSArray *)values titles:(NSArray *)titles;
 @end
+
+// PSLinkListCell + PSListItemsController give us the native value row and
+// native checkmark picker. Enumerate locally; nothing leaves Settings.
+@interface C18MusicSettings : NSObject
+- (id)readMusicApp:(id)specifier;
+- (void)setMusicApp:(id)value specifier:(id)specifier;
+@end
+@implementation C18MusicSettings
+- (id)readMusicApp:(__unused id)specifier {
+    NSString *selected=C18MusicSelectedIdentifier();
+    return [selected isEqualToString:C18MusicSystemID] || C18MusicIsInstalledUserApp(C18MusicApplication(selected))
+        ? selected : C18MusicSystemID;
+}
+- (void)setMusicApp:(id)value specifier:(__unused id)specifier {
+    if (!C18MusicValidIdentifier(value)) return;
+    BOOL system=[value isEqualToString:C18MusicSystemID];
+    if (!system && !C18MusicIsInstalledUserApp(C18MusicApplication(value))) return;
+    CFPreferencesSetAppValue(C18MusicPreferenceKey,system ? NULL : (__bridge CFStringRef)value,C18MusicPreferenceDomain);
+    CFPreferencesAppSynchronize(C18MusicPreferenceDomain);
+}
+@end
+
+static void C18MusicPopulateApps(C18NativeSpecifier *row) {
+    NSMutableDictionary<NSString *,NSString *> *names=[NSMutableDictionary dictionary];
+    id apps=C18MusicGetObject(C18MusicWorkspace(),sel_registerName("allInstalledApplications"));
+    if ([apps isKindOfClass:NSArray.class]) for (id app in apps) {
+        if (!C18MusicIsInstalledUserApp(app)) continue;
+        NSString *identifier=C18MusicGetObject(app,sel_registerName("applicationIdentifier"));
+        if (!C18MusicValidIdentifier(identifier) || [identifier isEqualToString:C18MusicSystemID]) continue;
+        NSString *name=C18MusicGetObject(app,sel_registerName("localizedName"));
+        names[identifier]=[name isKindOfClass:NSString.class] && name.length ? name : identifier;
+    }
+    NSArray *ordered=[names keysSortedByValueUsingComparator:^NSComparisonResult(NSString *a, NSString *b){
+        return [a localizedStandardCompare:b];
+    }];
+    NSCountedSet *duplicates=[[NSCountedSet alloc] initWithArray:names.allValues];
+    NSMutableArray *values=[NSMutableArray arrayWithObject:C18MusicSystemID];
+    NSMutableArray *titles=[NSMutableArray arrayWithObject:@"系统音乐"];
+    for (NSString *identifier in ordered) {
+        NSString *name=names[identifier];
+        [values addObject:identifier];
+        [titles addObject:[duplicates countForObject:name]>1 ? [NSString stringWithFormat:@"%@ (%@)",name,identifier] : name];
+    }
+    [row setValues:values titles:titles];
+}
 @interface C18NativeListState : NSObject
 @property(nonatomic,strong) C18EnableControl *control;
 @property(nonatomic,strong) C18NativeSpecifier *group;
 @property(nonatomic,strong) C18NativeSpecifier *toggle;
+@property(nonatomic,strong) C18MusicSettings *musicSettings;
+@property(nonatomic,strong) C18NativeSpecifier *music;
 @property(nonatomic,strong) NSArray *published;
 @property(nonatomic) BOOL reading;
 @end
@@ -58,7 +107,7 @@ static BOOL C18NativeModuleRow(id host,NSIndexPath *path) {
     C18NativeSpecifier *spec=C18NativeLiveSpecifier(host,path);
     if(!spec)return NO;
     C18NativeListState *state=objc_getAssociatedObject(host,&kNativeState);
-    if(spec==state.toggle || spec==state.group)return NO;
+    if(spec==state.toggle || spec==state.group || spec==state.music)return NO;
     // The device's _specifiersForIdentifiers: uses PSCellClassKey and the
     // CCUISettingsListCell class. Plain switches/buttons are not module rows,
     // even when stale _enabledSectionIndex claims their section is enabled.
@@ -140,6 +189,26 @@ static id C18NativeSpecifiers(id host,SEL command) {
         BOOL hasToggle=[result indexOfObjectIdenticalTo:state.toggle]!=NSNotFound;
         if(hasGroup!=hasToggle){[result removeObjectIdenticalTo:state.group];[result removeObjectIdenticalTo:state.toggle];hasGroup=hasToggle=NO;}
         if(!hasGroup){[result addObject:state.group];[result addObject:state.toggle];}
+        Class picker=objc_getClass("PSListItemsController");
+        SEL selection=sel_registerName("tableView:didSelectRowAtIndexPath:");
+        if (picker && C18HookCanInstall(gPSListClass,selection,"v",@[@"@",@"@"]) &&
+            C18HookCanInstall(object_getClass(host),selection,"v",@[@"@",@"@"]) &&
+            C18HookCanInstall(gSpecifierClass,@selector(setValues:titles:),"v",@[@"@",@"@"])) {
+            if (!state.music) {
+                state.musicSettings=[C18MusicSettings new];
+                C18NativeSpecifier *music=[gSpecifierClass preferenceSpecifierNamed:@"空闲时打开的音乐 App" target:state.musicSettings set:@selector(setMusicApp:specifier:) get:@selector(readMusicApp:) detail:picker cell:2 edit:Nil];
+                if (C18NativeCellType(music)==2) {
+                    [music setProperty:@"NingCC18IdleMusicApp" forKey:@"id"];
+                    [music setProperty:C18MusicSystemID forKey:@"default"];
+                    C18MusicPopulateApps(music);
+                    state.music=music;
+                }
+            }
+            if (state.music && [result indexOfObjectIdenticalTo:state.music]==NSNotFound) {
+                NSUInteger toggleIndex=[result indexOfObjectIdenticalTo:state.toggle];
+                [result insertObject:state.music atIndex:toggleIndex+1];
+            }
+        }
         Ivar ivar=class_getInstanceVariable(gHostClass,"_specifiers");
         // Preserve the original mutable array and its native bridge cache marker.
         // Strong state ownership also covers hosts returning an immutable array.
@@ -179,6 +248,13 @@ static id C18NativeIdentifier(id host,SEL cmd,NSIndexPath *path) {
     return C18NativeSafeIdentifier(host,path);
 }
 static void C18NativeSelection(id host,SEL cmd,id table,NSIndexPath *path) {
+    C18NativeListState *state=objc_getAssociatedObject(host,&kNativeState);
+    if (state.music && C18NativeLiveSpecifier(host,path)==state.music) {
+        C18MusicPopulateApps(state.music);
+        IMP base=class_getMethodImplementation(gPSListClass,cmd);
+        ((void(*)(id,SEL,id,id))base)(host,cmd,table,path);
+        return;
+    }
     if(C18NativeOwnedSection(host,path)){[table deselectRowAtIndexPath:path animated:YES];return;}
     ((void(*)(id,SEL,id,id))C18NativeOriginal(cmd))(host,cmd,table,path);
 }

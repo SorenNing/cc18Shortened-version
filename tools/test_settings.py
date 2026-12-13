@@ -14,7 +14,7 @@ def verify_settings_entries(entries,prefix,require_adapter=False):
   base=prefix+'Library/MobileSubstrate/DynamicLibraries/'
   assert entries[base+'C18FourSettings.dylib'][0].mode==0o755
   injection=plistlib.loads(entries[base+'C18FourSettings.plist'][1]);assert injection=={'Filter':{'Bundles':['com.apple.Preferences']}}
- return {'old_settings_bundle_and_entry_absent':True,'old_root_class_absent':True,'enable_only_adapter_required':require_adapter}
+ return {'old_settings_bundle_and_entry_absent':True,'old_root_class_absent':True,'native_settings_adapter_required':require_adapter}
 
 def main():
  from package import BASELINES,archive,deb_members
@@ -47,5 +47,5 @@ def main():
   assert hashlib.sha256(raw).hexdigest()==digest
   members=deb_members(raw);data=archive(next(v for k,v in members.items() if k.startswith('data.tar')))
   verify_settings_entries(data,prefix)
- print('ENABLE_ONLY_CHECKS_OK: one switch, preset/log code deleted, original root page absent; not runtime proof')
+ print('NATIVE_SETTINGS_CHECKS_OK: one enable switch, preset/log code deleted, original root page absent; not runtime proof')
 if __name__=='__main__':main()

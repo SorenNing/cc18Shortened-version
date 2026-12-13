@@ -36,6 +36,7 @@ FOUNDATION_EXPORT void C18UptimeFixInstall(void);
 FOUNDATION_EXPORT void C18UptimePrepareModule(UIView *module);
 FOUNDATION_EXPORT void C18UptimeSetPresented(BOOL presented);
 FOUNDATION_EXPORT void C18StatusBarFixInstall(void);
+FOUNDATION_EXPORT void C18MusicLaunchInstall(void);
 static void C18ApplyAll(void);
 static void C18PrepareShell(id shell);
 static BOOL C18ShellSessionMatches(id shell,NSUInteger generation);
@@ -482,6 +483,7 @@ static void C18ShellDismissHook(id self, SEL cmd) {
 static void C18InstallViewHooks(void) {
     C18GlassInstall();
     C18StatusBarFixInstall();
+    C18MusicLaunchInstall();
     C18NativeLayoutRestoreInstall();
     C18InstallButtonMirrors();
     C18PowerMenuInstall();
