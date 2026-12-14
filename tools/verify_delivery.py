@@ -6,6 +6,7 @@ from package import ROOT,VERSION,PACKAGE_ID,LEGACY_PACKAGE_ID,BASELINES,deb_memb
 from retained_modules import verify_retained_entries
 from test_settings import verify_settings_entries
 from sileo_icon import verify as verify_sileo_icon
+from enable_default import validate_state
 
 
 def verify():
@@ -42,6 +43,7 @@ def verify():
             assert b'C18PowerRequest' not in companion and b'C18PowerPresenterHook' not in companion
             assert b'C18PowerSafe' not in companion and b'.C18SafeMode' not in companion
             assert '安全模式'.encode('utf-16le') not in companion
+            validate_state(data[folder+'ControlCenter18.dylib'][1],True)
             names=[folder+n for n in ('ControlCenter18.dylib','ControlCenter18Modules.dylib','C18ConnectivityFive.dylib')]
             names.append(folder+'C18FourSettings.dylib')
             adapter=data[folder+'C18FourSettings.dylib'][1]

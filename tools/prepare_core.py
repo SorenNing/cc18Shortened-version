@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Renew the pinned core's ad-hoc requirements without changing section bytes."""
+"""Renew the pinned core's ad-hoc requirements and change only the guarded default-on branch."""
 import hashlib,json,platform,struct,subprocess
 from package import ROOT,BASELINES,archive,deb_members
 from macho_layout import slices
+from enable_default import patch_default_on
 
 
 def sections(blob):
@@ -35,15 +36,18 @@ def prepare():
         members=deb_members(raw);data=archive(next(v for k,v in members.items() if k.startswith('data.tar')))
         for stem in ('ControlCenter18','ControlCenter18Modules'):
             name=prefix+f'Library/MobileSubstrate/DynamicLibraries/{stem}.dylib'
-            original=data[name][1];before=sections(original)
-            out=build/f'Core-{arch}-{stem}.dylib';out.write_bytes(original)
+            original=data[name][1]
+            default_on=stem=='ControlCenter18'
+            prepared=patch_default_on(original) if default_on else original
+            before=sections(prepared)
+            out=build/f'Core-{arch}-{stem}.dylib';out.write_bytes(prepared)
             # Preserve runtime entitlements/flags and identity; regenerate requirements.
             subprocess.run(['codesign','--force','--sign','-','--timestamp=none','--preserve-metadata=identifier,entitlements,flags',str(out)],check=True)
             subprocess.run(['codesign','--verify','--strict','--all-architectures','--verbose=2',str(out)],check=True)
             signed=out.read_bytes();assert sections(signed)==before,'Signing changed runtime section data'
             assert {sub for sub,_,_ in slices(signed)}=={0,0x80000002}
-            reports.append({'arch':arch,'stem':stem,'name':name,'file':out.name,'original_sha256':hashlib.sha256(original).hexdigest(),'signed_sha256':hashlib.sha256(signed).hexdigest(),'runtime_sections_unchanged':True,'section_count':len(before),'macos_codesign_strict_all_architectures':True})
+            reports.append({'arch':arch,'stem':stem,'name':name,'file':out.name,'original_sha256':hashlib.sha256(original).hexdigest(),'signed_sha256':hashlib.sha256(signed).hexdigest(),'default_on':default_on,'signing_preserved_prepared_sections':True,'section_count':len(before),'macos_codesign_strict_all_architectures':True})
     (build/'core-signing.json').write_text(json.dumps(reports,indent=2)+'\n')
-    print('CORE_REQUIREMENTS_RENEWED_RUNTIME_SECTIONS_UNCHANGED',json.dumps(reports),flush=True)
+    print('CORE_REQUIREMENTS_RENEWED_AND_DEFAULT_APPLIED',json.dumps(reports),flush=True)
 
 if __name__=='__main__':prepare()

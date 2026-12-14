@@ -52,7 +52,7 @@ static BOOL C18SBControlCenter18Enabled(void) {
     if (sym) return ((BOOL(*)(void))sym)();
     CFPreferencesAppSynchronize(CFSTR("com.evgeniy558.controlcenter18"));
     id value = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("Enabled"), CFSTR("com.evgeniy558.controlcenter18")));
-    return [value isKindOfClass:NSNumber.class] ? [value boolValue] : NO;
+    return value == nil || ([value isKindOfClass:NSNumber.class] && [value boolValue]);
 }
 
 static double C18SBCompactTrailingOffset(double delta,double clampedProgress) {

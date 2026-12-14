@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE_VERSION = "1.0"
-VERSION = "1.0.32"
+VERSION = "1.0.34"
 CONTROL_VERSION_FIELD = re.compile(br"(?m)^Version:([^\r\n]*)")
 PACKAGE_ID = "com.ning.controlcenter18"
 LEGACY_PACKAGE_ID = "com.evgeniy558.controlcenter18"
@@ -189,7 +189,8 @@ def main():
             core_record = next(row for row in core_reports if row['arch'] == arch and row['stem'] == stem)
             signed_core = (ROOT / 'build' / core_record['file']).read_bytes()
             assert hashlib.sha256(signed_core).hexdigest() == core_record['signed_sha256']
-            assert core_record['runtime_sections_unchanged'] and core_record['macos_codesign_strict_all_architectures']
+            assert core_record['signing_preserved_prepared_sections'] and core_record['macos_codesign_strict_all_architectures']
+            assert core_record['default_on']==(stem=='ControlCenter18')
             replace_content(data, core, signed_core)
             cores.add(core)
         settings_added = set()

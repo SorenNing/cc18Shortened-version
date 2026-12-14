@@ -1,4 +1,4 @@
-name: Build CC18 1.0.32 GlassPlatter
+name: Build CC18 1.0.34 GlassPlatter
 on:
   workflow_dispatch:
 permissions:
@@ -17,6 +17,7 @@ jobs:
       - name: Verify one native enable switch and old preference-page removal
         run: |
           python3 tools/test_settings.py
+          python3 tools/test_enable_default.py
           python3 tools/test_enable_lifecycle.py
           python3 tools/test_native_install.py
           python3 tools/test_native_access.py
@@ -89,7 +90,7 @@ jobs:
           xcrun lipo -create -output build/C18FourSettings.dylib build/C18FourSettings-arm64.dylib build/C18FourSettings-arm64e.dylib
           codesign --force --sign - --timestamp=none build/C18FourSettings.dylib
           codesign --verify --strict --all-architectures build/C18FourSettings.dylib
-      - name: Renew pinned core signature requirements
+      - name: Apply core default and renew signature requirements
         run: python3 tools/prepare_core.py
       - name: Package both user baselines
         run: python3 tools/package.py
@@ -97,10 +98,10 @@ jobs:
         run: python3 tools/verify_delivery.py
       - uses: actions/upload-artifact@v4
         with:
-          name: CC18-1.0.32-GlassPlatter-dual
+          name: CC18-1.0.34-GlassPlatter-dual
           path: |
-            dist/com.ning.controlcenter18_1.0.32_iphoneos-arm64.deb
-            dist/com.ning.controlcenter18_1.0.32_iphoneos-arm64e.deb
+            dist/com.ning.controlcenter18_1.0.34_iphoneos-arm64.deb
+            dist/com.ning.controlcenter18_1.0.34_iphoneos-arm64e.deb
             build/package-validation.json
             build/retained-seven-validation.json
           if-no-files-found: error
